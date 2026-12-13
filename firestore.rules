@@ -94,7 +94,8 @@ service cloud.firestore {
           'bookmarkBookId', 'bookmarkBookName', 'bookmarkChapter', 'bookmarkVerse',
           'chaptersReadCount', 'isOnline', 'lastActiveAt', 'createdAt', 'updatedAt',
           'typingState', 'typingUpdatedAt', 'lastSeenChatAt',
-          'readingSeconds', 'streakDays', 'bestStreakDays', 'lastReadDate', 'recentReadDates'
+          'readingSeconds', 'streakDays', 'bestStreakDays', 'lastReadDate', 'recentReadDates',
+          'compareTranslation', 'syncFollowUid', 'reminderTime'
         ])
         && (!('typingState' in data) || data.typingState in ['', 'chat', 'debate', 'note'])
         && (!('typingUpdatedAt' in data) || data.typingUpdatedAt is timestamp)
@@ -104,13 +105,16 @@ service cloud.firestore {
         && (!('bestStreakDays' in data) || (data.bestStreakDays is int && data.bestStreakDays >= 0 && data.bestStreakDays <= 5000))
         && (!('lastReadDate' in data) || (data.lastReadDate is string && data.lastReadDate.size() <= 10))
         && (!('recentReadDates' in data) || (data.recentReadDates is list && data.recentReadDates.size() <= 90 && (data.recentReadDates.size() == 0 || data.recentReadDates[0] is string)))
+        && (!('compareTranslation' in data) || data.compareTranslation in ['', 'RV1960', 'LBLA', 'NTV', 'PDT'])
+        && (!('syncFollowUid' in data) || (data.syncFollowUid is string && data.syncFollowUid.size() <= 128))
+        && (!('reminderTime' in data) || (data.reminderTime is string && data.reminderTime.size() <= 5))
         && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && data.photoURL is string && data.photoURL.size() <= 500
         && data.role in ['owner', 'partner']
         && isValidInviteCode(data.inviteCode)
         && data.accent in ['lapis', 'terracotta']
-        && data.translation in ['RV1960', 'LBLA', 'PDT', 'BTX3']
+        && data.translation in ['RV1960', 'LBLA', 'NTV', 'PDT', 'BTX3']
         && data.currentBookId is int && data.currentBookId >= 1 && data.currentBookId <= 66
         && data.currentBookName is string && data.currentBookName.size() >= 1 && data.currentBookName.size() <= 40
         && data.currentChapter is int && data.currentChapter >= 1 && data.currentChapter <= 150
@@ -167,19 +171,22 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'senderId', 'senderName', 'type', 'text', 'nudgeKind',
           'refBookId', 'refBookName', 'refChapter', 'refVerse', 'createdAt',
+          'audioData', 'audioDurationSec',
           'replyToId', 'replyToSender', 'replyToText', 'reactions',
           'pinned', 'starredBy', 'isEdited', 'isDeleted', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.senderId)
         && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
-        && data.type in ['text', 'nudge', 'verse_ref']
+        && data.type in ['text', 'nudge', 'verse_ref', 'audio']
         && data.text is string && data.text.size() <= 1000
         && data.nudgeKind in ['', 'kiss', 'hug', 'heart', 'pray', 'amen']
         && data.refBookId is int && data.refBookId >= 0 && data.refBookId <= 66
         && data.refBookName is string && data.refBookName.size() <= 40
         && data.refChapter is int && data.refChapter >= 0 && data.refChapter <= 150
         && data.refVerse is int && data.refVerse >= 0 && data.refVerse <= 200
+        && (!('audioData' in data) || (data.audioData is string && data.audioData.size() <= 320000))
+        && (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 45))
         && (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 128))
         && (!('replyToSender' in data) || (data.replyToSender is string && data.replyToSender.size() <= 80))
         && (!('replyToText' in data) || (data.replyToText is string && data.replyToText.size() <= 300))
@@ -308,7 +315,29 @@ service cloud.firestore {
         && data.refBookName is string && data.refBookName.size() <= 40
         && data.refChapter is int && data.refChapter >= 0 && data.refChapter <= 150
         && data.refVerse is int && data.refVerse >= 0 && data.refVerse <= 200
-        && data.status in ['pending', 'accepted', 'completed']
+      && data.status in ['pending', 'accepted', 'completed']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidReadingPlan(data) {
+      return data.keys().hasAll([
+          'id', 'presetId', 'title', 'createdBy', 'startDate',
+          'dailyTarget', 'totalDays', 'status', 'completedByMember', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'presetId', 'title', 'createdBy', 'startDate',
+          'dailyTarget', 'totalDays', 'status', 'completedByMember', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.presetId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && isValidId(data.createdBy)
+        && data.startDate is string && data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.dailyTarget is int && data.dailyTarget >= 1 && data.dailyTarget <= 20
+        && data.totalDays is int && data.totalDays >= 1 && data.totalDays <= 366
+        && data.status in ['active', 'completed', 'paused']
+        && data.completedByMember is map && data.completedByMember.size() <= 2
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -402,7 +431,7 @@ service cloud.firestore {
           && isValidId(memberId)
           && memberId == request.auth.uid
           && isValidSpaceMember(incoming())
-          && incoming().translation in ['RV1960', 'LBLA']
+          && incoming().translation in ['RV1960', 'LBLA', 'NTV', 'PDT']
           && incoming().uid == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
@@ -426,7 +455,7 @@ service cloud.firestore {
           && isValidId(memberId)
           && memberId == request.auth.uid
           && isValidSpaceMember(incoming())
-          && (!incoming().diff(existing()).affectedKeys().hasAny(['translation']) || incoming().translation in ['RV1960', 'LBLA'])
+          && (!incoming().diff(existing()).affectedKeys().hasAny(['translation']) || incoming().translation in ['RV1960', 'LBLA', 'NTV', 'PDT'])
           && incoming().uid == existing().uid
           && incoming().role == existing().role
           && incoming().inviteCode == existing().inviteCode
@@ -449,9 +478,10 @@ service cloud.firestore {
             // Action: Update chapters read counter
             incoming().diff(existing()).affectedKeys().hasOnly(['chaptersReadCount', 'updatedAt'])
             ||
-            // Action: Update reading preferences / profile
+            // Action: Update reading preferences / sync / reminder / profile
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'translation', 'accent', 'displayName', 'photoURL', 'updatedAt'
+              'translation', 'compareTranslation', 'syncFollowUid', 'reminderTime',
+              'accent', 'displayName', 'photoURL', 'updatedAt'
             ])
             ||
             // Action: Presence heartbeat
@@ -602,9 +632,10 @@ service cloud.firestore {
               existing().senderId == request.auth.uid
               && (!('isDeleted' in existing()) || existing().isDeleted == false)
               && incoming().text == ''
+              && (!('audioData' in incoming()) || incoming().audioData == '')
               && incoming().isDeleted == true
               && (!('pinned' in incoming()) || incoming().pinned == false)
-              && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'isDeleted', 'pinned', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'audioData', 'isDeleted', 'pinned', 'updatedAt'])
             )
             ||
             // Action: Toggle own emoji reaction on message
@@ -876,6 +907,60 @@ service cloud.firestore {
           && isValidId(spaceId)
           && isValidId(requestId)
           && existing().senderId == request.auth.uid
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
+      }
+
+      // Couple Shared Reading Plans
+      match /plans/{planId} {
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(planId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow list: if isSignedIn() && isValidId(spaceId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow create: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(planId)
+          && isValidReadingPlan(incoming())
+          && incoming().id == planId
+          && incoming().createdBy == request.auth.uid
+          && incoming().status == 'active'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
+        allow update: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(planId)
+          && isValidReadingPlan(incoming())
+          && incoming().id == existing().id
+          && incoming().presetId == existing().presetId
+          && incoming().title == existing().title
+          && incoming().createdBy == existing().createdBy
+          && incoming().startDate == existing().startDate
+          && incoming().dailyTarget == existing().dailyTarget
+          && incoming().totalDays == existing().totalDays
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId)
+          && (
+            // Action: Toggle own completed day list in the shared plan
+            (
+              existing().status == 'active'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['completedByMember', 'updatedAt'])
+              && incoming().completedByMember.diff(existing().completedByMember).affectedKeys().hasOnly([request.auth.uid])
+              && incoming().completedByMember[request.auth.uid] is list
+              && incoming().completedByMember[request.auth.uid].size() <= 366
+            )
+            ||
+            // Action: Update plan lifecycle status (pause, resume, complete)
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+          );
+        allow delete: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(planId)
           && spaceExists(spaceId)
           && isSpaceMember(spaceId);
       }

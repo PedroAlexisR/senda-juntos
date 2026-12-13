@@ -7,16 +7,19 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Columns2,
   Copy,
   Highlighter,
+  Link2,
   MessageCircle,
   MessageSquarePlus,
   Send,
+  Sun,
   Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { getBookById } from '../data/bibleBooks';
 import {
   createDebate,
@@ -34,6 +37,7 @@ import {
   type HighlightColor,
   type Space,
   type SpaceMember,
+  type TranslationCode,
   type TypingContext,
   type VerseAlert,
 } from '../types';
@@ -48,6 +52,15 @@ interface BibleReaderProps {
   verses: BibleVerse[];
   loadingVerses: boolean;
   versesError: string;
+  compareTranslation: TranslationCode | '';
+  compareVerses: BibleVerse[];
+  loadingCompare: boolean;
+  onChangeCompareTranslation: (t: TranslationCode | '') => void;
+  syncFollowActive: boolean;
+  onToggleSyncFollow: () => void;
+  dailySummarySlot?: ReactNode;
+  dailySummaryOpen?: boolean;
+  onToggleDailySummary?: () => void;
   isChapterRead: boolean;
   fontScale: 'sm' | 'md' | 'lg';
   onFontScaleChange: (scale: 'sm' | 'md' | 'lg') => void;
@@ -90,6 +103,15 @@ export function BibleReader({
   verses,
   loadingVerses,
   versesError,
+  compareTranslation,
+  compareVerses,
+  loadingCompare,
+  onChangeCompareTranslation,
+  syncFollowActive,
+  onToggleSyncFollow,
+  dailySummarySlot,
+  dailySummaryOpen,
+  onToggleDailySummary,
   isChapterRead,
   fontScale,
   onFontScaleChange,
@@ -108,8 +130,11 @@ export function BibleReader({
   const book = getBookById(bookId);
   const activeTranslationShort =
     BIBLE_TRANSLATIONS.find((t) => t.code === me.translation)?.shortLabel ?? 'RV60';
+  const compareTranslationShort =
+    BIBLE_TRANSLATIONS.find((t) => t.code === compareTranslation)?.shortLabel ?? '';
   const [selectedVerse, setSelectedVerse] = useState<number | null>(focusVerse);
   const [toolMode, setToolMode] = useState<VerseToolMode>(null);
+  const [compareBarOpen, setCompareBarOpen] = useState(false);
 
   const [noteDraft, setNoteDraft] = useState('');
   const [colorDraft, setColorDraft] = useState<HighlightColor>('amber');
@@ -123,6 +148,14 @@ export function BibleReader({
   const [dismissedSentAlertId, setDismissedSentAlertId] = useState<string | null>(null);
 
   const verseRefs = useRef<Record<number, HTMLDivElement | null>>({});
+
+  const compareVerseMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const cv of compareVerses) {
+      map.set(cv.verse, cv.text);
+    }
+    return map;
+  }, [compareVerses]);
 
   useEffect(() => {
     if (focusVerse && verses.length > 0) {
@@ -371,7 +404,7 @@ export function BibleReader({
           )}
 
           {partner && (
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               {partnerTyping && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9F1239] dark:text-[#FDA4AF]">
                   <span className="w-1.5 h-1.5 rounded-full bg-[#9F1239] dark:bg-[#FDA4AF] animate-ping" />
@@ -382,6 +415,24 @@ export function BibleReader({
                       : 'Escribiendo una nota...'}
                 </span>
               )}
+              <button
+                type="button"
+                onClick={onToggleSyncFollow}
+                aria-pressed={syncFollowActive}
+                title={
+                  syncFollowActive
+                    ? 'Dejar de seguir capítulos en vivo'
+                    : 'Seguir automáticamente los capítulos que lea tu pareja'
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  syncFollowActive
+                    ? 'bg-[#9F1239] text-white shadow-xs'
+                    : 'border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#24201C]'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                {syncFollowActive ? 'Siguiendo en vivo' : 'Leer juntos'}
+              </button>
               <button
                 type="button"
                 onClick={() =>
@@ -449,6 +500,8 @@ export function BibleReader({
       {/* Main Reading Sheet */}
       <div className="flex-1 overflow-y-auto px-4 sm:px-8 lg:px-12 py-6 sm:py-8">
         <article className="max-w-2xl mx-auto">
+          {dailySummarySlot}
+
           {/* Chapter Editorial Header */}
           <header className="pb-6 border-b border-[#E5DFD3] dark:border-[#2E2924]">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -461,10 +514,45 @@ export function BibleReader({
                 <span aria-hidden="true" className="mx-2">
                   ·
                 </span>
-                <span>{activeTranslationShort}</span>
+                <span>
+                  {activeTranslationShort}
+                  {compareTranslationShort ? ` / ${compareTranslationShort}` : ''}
+                </span>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {onToggleDailySummary && (
+                  <button
+                    type="button"
+                    onClick={onToggleDailySummary}
+                    aria-pressed={dailySummaryOpen}
+                    title="Resumen de nuestro día"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      dailySummaryOpen
+                        ? 'border-[#1E3A8A] bg-[#1E3A8A]/10 text-[#1E3A8A] dark:border-[#93C5FD]/60 dark:text-[#93C5FD]'
+                        : 'border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F]'
+                    }`}
+                  >
+                    <Sun className="w-3.5 h-3.5 text-amber-500" />
+                    <span className="hidden sm:inline">Nuestro día</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setCompareBarOpen((v) => !v)}
+                  aria-pressed={Boolean(compareTranslation)}
+                  title="Comparar versículos con otra traducción"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    compareTranslation || compareBarOpen
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A]/10 text-[#1E3A8A] dark:border-[#93C5FD]/60 dark:text-[#93C5FD]'
+                      : 'border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F]'
+                  }`}
+                >
+                  <Columns2 className="w-3.5 h-3.5" />
+                  <span>{compareTranslationShort ? `vs ${compareTranslationShort}` : 'Comparar'}</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={onOpenBookNavigator}
@@ -502,6 +590,47 @@ export function BibleReader({
                 </div>
               </div>
             </div>
+
+            {compareBarOpen && (
+              <div className="mt-3 p-2.5 rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#6B655E] dark:text-[#A8A095]">
+                  Comparar debajo de cada versículo:
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeCompareTranslation('');
+                      setCompareBarOpen(false);
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer ${
+                      compareTranslation === ''
+                        ? 'bg-[#1C1917] text-white dark:bg-[#EAE5DC] dark:text-[#141210]'
+                        : 'text-[#6B655E] dark:text-[#A8A095] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F]'
+                    }`}
+                  >
+                    Ninguna
+                  </button>
+                  {BIBLE_TRANSLATIONS.filter((t) => t.code !== me.translation).map((t) => (
+                    <button
+                      key={t.code}
+                      type="button"
+                      onClick={() => {
+                        onChangeCompareTranslation(t.code);
+                        setCompareBarOpen(false);
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer ${
+                        compareTranslation === t.code
+                          ? 'bg-[#1E3A8A] text-white'
+                          : 'border border-[#E5DFD3] dark:border-[#2E2924] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F]'
+                      }`}
+                    >
+                      {t.shortLabel}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
               <h1 className="font-display text-4xl sm:text-5xl font-semibold tracking-tight text-balance">
@@ -622,6 +751,17 @@ export function BibleReader({
                         {v.text}
                       </p>
 
+                      {compareTranslation &&
+                        compareTranslation !== me.translation &&
+                        (compareVerseMap.get(v.verse) || loadingCompare) && (
+                          <p className="mt-1.5 pl-3 border-l border-[#E5DFD3] dark:border-[#2E2924] font-serif text-sm leading-relaxed text-[#6B655E] dark:text-[#A8A095]">
+                            <span className="font-sans text-[10px] font-semibold uppercase tracking-wider text-[#1E3A8A] dark:text-[#93C5FD] mr-1.5 select-none">
+                              {compareTranslationShort}
+                            </span>
+                            {compareVerseMap.get(v.verse) || 'Cargando comparación...'}
+                          </p>
+                        )}
+
                       {/* Quiet Inline Cooperative Markers */}
                       {(isMyBookmark || isPartnerReadingHere || isPartnerBookmark) && (
                         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium">
@@ -700,7 +840,11 @@ export function BibleReader({
                     {/* Interactive Verse Toolbar when selected */}
                     {isSelected && (
                       <div className="mt-3 pt-3 border-t border-[#E5DFD3] dark:border-[#2E2924]">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div
+                          role="toolbar"
+                          aria-label="Acciones del versículo"
+                          className="grid grid-cols-5 gap-2"
+                        >
                           <button
                             type="button"
                             onClick={() =>
@@ -708,24 +852,31 @@ export function BibleReader({
                                 ? setToolMode(null)
                                 : openAnnotationTool(v)
                             }
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                            title="Subrayar / Anotar"
+                            aria-label="Subrayar / Anotar"
+                            aria-pressed={toolMode === 'annotate'}
+                            className={`h-11 rounded-xl flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]/40 ${
                               toolMode === 'annotate'
-                                ? 'bg-[#1E3A8A] text-white'
-                                : 'bg-white dark:bg-[#1E1B18] border border-[#E5DFD3] dark:border-[#2E2924] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F]'
+                                ? 'bg-[#1E3A8A] text-white shadow-xs'
+                                : 'bg-white dark:bg-[#1E1B18] border border-[#E5DFD3] dark:border-[#2E2924] text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F]'
                             }`}
                           >
-                            <Highlighter className="w-3.5 h-3.5" />
-                            Subrayar / Anotar
+                            <Highlighter className="w-5 h-5" />
                           </button>
 
                           <button
                             type="button"
                             onClick={() => void handleSetBookmark(v.verse)}
                             disabled={actionBusy}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-[#1E1B18] border border-[#E5DFD3] dark:border-[#2E2924] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] transition-colors cursor-pointer"
+                            title="Aquí me quedé (guardar marcador)"
+                            aria-label="Aquí me quedé (guardar marcador)"
+                            className={`h-11 rounded-xl flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]/40 ${
+                              isMyBookmark
+                                ? 'bg-[#1E3A8A]/10 border border-[#1E3A8A]/40 text-[#1E3A8A] dark:text-[#93C5FD]'
+                                : 'bg-white dark:bg-[#1E1B18] border border-[#E5DFD3] dark:border-[#2E2924] text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F]'
+                            }`}
                           >
-                            <Bookmark className="w-3.5 h-3.5" />
-                            Aquí me quedé
+                            <Bookmark className="w-5 h-5" />
                           </button>
 
                           <button
@@ -733,14 +884,16 @@ export function BibleReader({
                             onClick={() =>
                               setToolMode((m) => (m === 'debate' ? null : 'debate'))
                             }
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                            title="Abrir debate"
+                            aria-label="Abrir debate"
+                            aria-pressed={toolMode === 'debate'}
+                            className={`h-11 rounded-xl flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]/40 ${
                               toolMode === 'debate'
-                                ? 'bg-[#1E3A8A] text-white'
-                                : 'bg-white dark:bg-[#1E1B18] border border-[#E5DFD3] dark:border-[#2E2924] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F]'
+                                ? 'bg-[#1E3A8A] text-white shadow-xs'
+                                : 'bg-white dark:bg-[#1E1B18] border border-[#E5DFD3] dark:border-[#2E2924] text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F]'
                             }`}
                           >
-                            <MessageSquarePlus className="w-3.5 h-3.5" />
-                            Abrir debate
+                            <MessageSquarePlus className="w-5 h-5" />
                           </button>
 
                           <button
@@ -748,24 +901,27 @@ export function BibleReader({
                             onClick={() =>
                               setToolMode((m) => (m === 'alert' ? null : 'alert'))
                             }
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                            title="Avisar a mi pareja"
+                            aria-label="Avisar a mi pareja"
+                            aria-pressed={toolMode === 'alert'}
+                            className={`h-11 rounded-xl flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9F1239]/40 ${
                               toolMode === 'alert'
-                                ? 'bg-[#9F1239] text-white'
+                                ? 'bg-[#9F1239] text-white shadow-xs'
                                 : 'bg-white dark:bg-[#1E1B18] border border-[#E5DFD3] dark:border-[#2E2924] text-[#9F1239] dark:text-[#FDA4AF] hover:bg-[#9F1239]/10'
                             }`}
                           >
-                            <BellRing className="w-3.5 h-3.5" />
-                            Avisar a mi pareja
+                            <BellRing className="w-5 h-5" />
                           </button>
 
                           <button
                             type="button"
                             onClick={() => void handleQuoteInChat(v)}
                             disabled={actionBusy}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-[#1E1B18] border border-[#E5DFD3] dark:border-[#2E2924] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] transition-colors cursor-pointer"
+                            title="Citar en chat"
+                            aria-label="Citar en chat"
+                            className="h-11 rounded-xl flex items-center justify-center bg-white dark:bg-[#1E1B18] border border-[#E5DFD3] dark:border-[#2E2924] text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]/40"
                           >
-                            <MessageCircle className="w-3.5 h-3.5" />
-                            Citar en chat
+                            <MessageCircle className="w-5 h-5" />
                           </button>
                         </div>
 

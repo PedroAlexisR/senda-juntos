@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Mic,
   Pencil,
   Pin,
   PinOff,
@@ -14,6 +15,7 @@ import {
   Send,
   Smile,
   SmilePlus,
+  Square,
   Star,
   Trash2,
   X,
@@ -38,6 +40,7 @@ import {
 } from '../services/coupleStore';
 import type { ChatMessage, NudgeKind, Space, SpaceMember, TypingContext } from '../types';
 import { getViewportClampedPopoverStyle } from '../utils/popoverPosition';
+import { AudioMessagePlayer } from './AudioMessagePlayer';
 
 interface CoupleChatProps {
   space: Space;
@@ -117,8 +120,18 @@ function formatDayLabel(ts?: { toDate?: () => Date }): string {
   });
 }
 
+function formatAudioClock(sec: number): string {
+  const safe = Math.max(0, Math.floor(sec));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
 function getReplySnippet(msg: ChatMessage): string {
   if (msg.isDeleted) return 'Mensaje eliminado';
+  if (msg.type === 'audio') {
+    return `🎙️ Nota de voz (${formatAudioClock(msg.audioDurationSec ?? 0)})`;
+  }
   if (msg.type === 'verse_ref') {
     return `${msg.refBookName} ${msg.refChapter}:${msg.refVerse} — ${msg.text}`.slice(0, 140);
   }
@@ -185,6 +198,19 @@ export function CoupleChat({
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+
+  // Voice note recording state (<= 45s)
+  const MAX_AUDIO_SECONDS = 45;
+  const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'preview'>('idle');
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
+  const [recordedUrl, setRecordedUrl] = useState('');
+  const [recordError, setRecordError] = useState('');
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -471,6 +497,170 @@ export function CoupleChat({
     }, 10);
   };
 
+  const cleanupMediaTracks = useCallback(() => {
+    if (recordTimerRef.current) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cleanupMediaTracks();
+    };
+  }, [cleanupMediaTracks]);
+
+  useEffect(() => {
+    return () => {
+      if (recordedUrl) URL.revokeObjectURL(recordedUrl);
+    };
+  }, [recordedUrl]);
+
+  const stopRecording = useCallback(() => {
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      rec.stop();
+    } else {
+      cleanupMediaTracks();
+    }
+  }, [cleanupMediaTracks]);
+
+  const cancelRecording = useCallback(() => {
+    audioChunksRef.current = [];
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      rec.onstop = null;
+      rec.stop();
+    }
+    cleanupMediaTracks();
+    setRecordingState('idle');
+    setRecordSeconds(0);
+    setRecordedBlob(null);
+    setRecordedUrl('');
+    setRecordError('');
+  }, [cleanupMediaTracks]);
+
+  const startRecording = async () => {
+    setRecordError('');
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setRecordError('Tu navegador no permite grabar notas de voz aquí.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+
+      const candidates = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+      ];
+      const supportedMime = candidates.find((m) => MediaRecorder.isTypeSupported(m));
+      const recorder = new MediaRecorder(stream, {
+        ...(supportedMime ? { mimeType: supportedMime } : {}),
+        audioBitsPerSecond: 16000,
+      });
+
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        cleanupMediaTracks();
+        const blob = new Blob(audioChunksRef.current, {
+          type: supportedMime || recorder.mimeType || 'audio/webm',
+        });
+        audioChunksRef.current = [];
+        if (blob.size < 400) {
+          setRecordingState('idle');
+          setRecordError('La grabación fue demasiado corta.');
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        setRecordedBlob(blob);
+        setRecordedUrl(url);
+        setRecordingState('preview');
+      };
+
+      mediaRecorderRef.current = recorder;
+      setRecordSeconds(0);
+      setRecordingState('recording');
+      recorder.start(250);
+
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordSeconds((prev) => {
+          const next = prev + 1;
+          if (next >= MAX_AUDIO_SECONDS) {
+            stopRecording();
+            return MAX_AUDIO_SECONDS;
+          }
+          return next;
+        });
+      }, 1000);
+    } catch {
+      cleanupMediaTracks();
+      setRecordingState('idle');
+      setRecordError('Activa el permiso del micrófono para enviar audios.');
+    }
+  };
+
+  const handleSendVoiceNote = async () => {
+    if (!recordedBlob || sendingChat) return;
+    setSendingChat(true);
+    setRecordError('');
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => reject(new Error('No se pudo procesar el audio.'));
+        reader.readAsDataURL(recordedBlob);
+      });
+
+      if (!dataUrl || dataUrl.length > 320000) {
+        setRecordError('La nota de voz es muy pesada. Prueba grabando unos segundos menos.');
+        return;
+      }
+
+      const activeReply = replyTo;
+      await sendChatMessage({
+        spaceId: space.id,
+        senderId: me.uid,
+        senderName: me.displayName,
+        type: 'audio',
+        text: 'Nota de voz',
+        audioData: dataUrl,
+        audioDurationSec: Math.max(1, Math.min(MAX_AUDIO_SECONDS, recordSeconds)),
+        replyTo: activeReply,
+      });
+
+      setReplyTo(null);
+      setRecordingState('idle');
+      setRecordSeconds(0);
+      setRecordedBlob(null);
+      setRecordedUrl('');
+      isNearBottomRef.current = true;
+      window.setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
+    } catch (err) {
+      setRecordError(err instanceof Error ? err.message : 'No se pudo enviar el audio.');
+    } finally {
+      setSendingChat(false);
+    }
+  };
+
   const renderReceipt = (msg: ChatMessage) => {
     if (msg.senderId !== me.uid) return null;
     const createdMs = msg.createdAt?.toMillis?.() ?? 0;
@@ -642,7 +832,7 @@ export function CoupleChat({
           Responder
         </button>
 
-        {(msg.text || msg.type === 'verse_ref') && (
+        {msg.type !== 'audio' && (msg.text || msg.type === 'verse_ref') && (
           <button
             type="button"
             onClick={() => void handleCopy(msg)}
@@ -1106,6 +1296,12 @@ export function CoupleChat({
                               </button>
                             </div>
                           </div>
+                        ) : msg.type === 'audio' ? (
+                          <AudioMessagePlayer
+                            src={msg.audioData || ''}
+                            durationSec={msg.audioDurationSec}
+                            isMine={isMine}
+                          />
                         ) : (
                           <p className="whitespace-pre-wrap break-words">
                             {renderHighlightedText(msg.text, searchQuery)}
@@ -1232,59 +1428,146 @@ export function CoupleChat({
 
         {renderActiveMessageMenuPortal()}
 
-        {/* Auto-expanding Textarea + Emoji Toggle + Send */}
-        <form onSubmit={(e) => void handleSendText(e)} className="flex items-end gap-2">
-          <div className="flex-1 flex items-end gap-1 rounded-xl border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] px-2 py-1.5 focus-within:ring-2 focus-within:ring-[#1E3A8A]/35">
+        {recordError && (
+          <div className="px-3 py-1.5 rounded-lg bg-[#9F1239]/10 text-[#9F1239] dark:text-[#FDA4AF] text-xs flex items-center justify-between gap-2">
+            <span>{recordError}</span>
             <button
-              ref={emojiTriggerRef}
               type="button"
-              data-chat-popover="true"
-              onClick={() => {
-                setActiveMenuId(null);
-                setEmojiPickerOpen((prev) => !prev);
-              }}
-              aria-label="Insertar emoji"
-              aria-expanded={emojiPickerOpen}
-              title="Insertar emoji"
-              className={`p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 ${
-                emojiPickerOpen
-                  ? 'text-[#1E3A8A] dark:text-[#93C5FD] bg-[#1E3A8A]/10'
-                  : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC]'
-              }`}
+              onClick={() => setRecordError('')}
+              className="p-0.5 hover:opacity-75 cursor-pointer"
+              aria-label="Cerrar error de audio"
             >
-              <Smile className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
             </button>
-            <textarea
-              ref={textareaRef}
-              rows={1}
-              maxLength={1000}
-              value={chatText}
-              onChange={(e) => {
-                const next = e.target.value;
-                setChatText(next);
-                onTypingActivity(next.trim() ? 'chat' : '');
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleSendText();
-                }
-              }}
-              onBlur={() => onTypingActivity('')}
-              placeholder="Escribe un mensaje... (Enter envía)"
-              className="flex-1 bg-transparent text-sm py-1 px-1 focus:outline-none resize-none max-h-28 leading-snug"
-            />
           </div>
+        )}
 
-          <button
-            type="submit"
-            disabled={sendingChat || !chatText.trim()}
-            aria-label="Enviar mensaje"
-            className="p-2.5 rounded-xl bg-[#1E3A8A] text-white hover:bg-[#1E3A8A]/90 transition-colors disabled:opacity-40 cursor-pointer shrink-0"
-          >
-            <Send className="w-4 h-4" />
-          </button>
-        </form>
+        {/* Composer: Voice Recording / Preview OR Textarea + Mic / Send */}
+        {recordingState === 'recording' ? (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#9F1239]/40 bg-white dark:bg-[#1E1B18] px-3 py-2">
+            <button
+              type="button"
+              onClick={cancelRecording}
+              aria-label="Cancelar nota de voz"
+              className="p-2 rounded-lg text-[#9F1239] dark:text-[#FDA4AF] hover:bg-[#9F1239]/10 cursor-pointer shrink-0"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-center gap-2 text-xs font-medium tabular-nums">
+              <span className="w-2 h-2 rounded-full bg-[#9F1239] animate-pulse" />
+              <span>Grabando</span>
+              <span className="text-[#6B655E] dark:text-[#A8A095]">
+                {formatAudioClock(recordSeconds)} / {formatAudioClock(MAX_AUDIO_SECONDS)}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={stopRecording}
+              aria-label="Detener grabación"
+              className="px-3 py-2 rounded-lg bg-[#9F1239] text-white text-xs font-medium hover:bg-[#9F1239]/90 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+              <span>Listo</span>
+            </button>
+          </div>
+        ) : recordingState === 'preview' ? (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] px-2.5 py-2">
+            <button
+              type="button"
+              onClick={cancelRecording}
+              aria-label="Descartar nota de voz"
+              className="p-2 rounded-lg text-[#6B655E] hover:text-[#9F1239] hover:bg-[#9F1239]/10 cursor-pointer shrink-0"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+
+            <div className="flex-1 min-w-0 text-[#1C1917] dark:text-[#EAE5DC]">
+              <AudioMessagePlayer
+                src={recordedUrl}
+                durationSec={recordSeconds}
+                isMine={false}
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={sendingChat}
+              onClick={() => void handleSendVoiceNote()}
+              aria-label="Enviar nota de voz"
+              className="p-2.5 rounded-xl bg-[#1E3A8A] text-white hover:bg-[#1E3A8A]/90 disabled:opacity-40 cursor-pointer shrink-0"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={(e) => void handleSendText(e)} className="flex items-end gap-2">
+            <div className="flex-1 flex items-end gap-1 rounded-xl border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] px-2 py-1.5 focus-within:ring-2 focus-within:ring-[#1E3A8A]/35">
+              <button
+                ref={emojiTriggerRef}
+                type="button"
+                data-chat-popover="true"
+                onClick={() => {
+                  setActiveMenuId(null);
+                  setEmojiPickerOpen((prev) => !prev);
+                }}
+                aria-label="Insertar emoji"
+                aria-expanded={emojiPickerOpen}
+                title="Insertar emoji"
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 ${
+                  emojiPickerOpen
+                    ? 'text-[#1E3A8A] dark:text-[#93C5FD] bg-[#1E3A8A]/10'
+                    : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC]'
+                }`}
+              >
+                <Smile className="w-4 h-4" />
+              </button>
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                maxLength={1000}
+                value={chatText}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setChatText(next);
+                  onTypingActivity(next.trim() ? 'chat' : '');
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSendText();
+                  }
+                }}
+                onBlur={() => onTypingActivity('')}
+                placeholder="Escribe un mensaje o graba audio..."
+                className="flex-1 bg-transparent text-sm py-1 px-1 focus:outline-none resize-none max-h-28 leading-snug"
+              />
+            </div>
+
+            {chatText.trim() ? (
+              <button
+                type="submit"
+                disabled={sendingChat}
+                aria-label="Enviar mensaje"
+                className="p-2.5 rounded-xl bg-[#1E3A8A] text-white hover:bg-[#1E3A8A]/90 transition-colors disabled:opacity-40 cursor-pointer shrink-0"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={sendingChat}
+                onClick={() => void startRecording()}
+                aria-label="Grabar nota de voz"
+                title="Grabar nota de voz (máx. 45s)"
+                className="p-2.5 rounded-xl border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] text-[#1E3A8A] dark:text-[#93C5FD] hover:bg-[#F3EFE6] dark:hover:bg-[#24201C] transition-colors disabled:opacity-40 cursor-pointer shrink-0"
+              >
+                <Mic className="w-4 h-4" />
+              </button>
+            )}
+          </form>
+        )}
       </div>
     </div>
   );

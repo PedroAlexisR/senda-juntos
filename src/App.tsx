@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthOnboarding } from './components/AuthOnboarding';
 import { BibleReader } from './components/BibleReader';
 import { BookNavigatorModal } from './components/BookNavigatorModal';
+import { DailySummaryCard } from './components/DailySummaryCard';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   LiveOverlays,
@@ -22,6 +23,7 @@ import {
   NotificationMenu,
   type NotificationFeedItem,
 } from './components/NotificationMenu';
+import { OfflineDownloadModal } from './components/OfflineDownloadModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PartnerSidebar, type SidebarTab } from './components/PartnerSidebar';
 import { SettingsMenu } from './components/SettingsMenu';
@@ -33,7 +35,7 @@ import {
   OperationType,
   signOutUser,
 } from './firebase';
-import { fetchChapter } from './services/bibleApi';
+import { downloadOfflineChapters, fetchChapter } from './services/bibleApi';
 import {
   acknowledgeVerseAlert,
   ensureUserProfile,
@@ -50,6 +52,7 @@ import {
   updateReadingPosition,
   updateTypingState,
 } from './services/coupleStore';
+import { getOfflineCoverage } from './services/offlineBibleStore';
 import type {
   AlmanacEntry,
   Annotation,
@@ -59,6 +62,7 @@ import type {
   CoupleRequest,
   Debate,
   ReadingMilestone,
+  ReadingPlan,
   Space,
   SpaceMember,
   TranslationCode,
@@ -71,6 +75,8 @@ import {
   toLocalDateStr,
 } from './utils/readingStats';
 import { playGentleChime } from './utils/soundChime';
+
+const VALID_TRANSLATIONS: TranslationCode[] = ['RV1960', 'LBLA', 'NTV', 'PDT'];
 
 function formatShortTime(ts?: { toMillis?: () => number; toDate?: () => Date }): string {
   if (!ts?.toDate) return '';
@@ -135,6 +141,7 @@ function WorkspaceApp() {
   const [milestones, setMilestones] = useState<ReadingMilestone[]>([]);
   const [almanacEntries, setAlmanacEntries] = useState<AlmanacEntry[]>([]);
   const [requests, setRequests] = useState<CoupleRequest[]>([]);
+  const [plans, setPlans] = useState<ReadingPlan[]>([]);
   const [liveSessionSeconds, setLiveSessionSeconds] = useState(0);
 
   // Bible reader local view state
@@ -144,10 +151,23 @@ function WorkspaceApp() {
   const [verses, setVerses] = useState<BibleVerse[]>([]);
   const [loadingVerses, setLoadingVerses] = useState<boolean>(false);
   const [versesError, setVersesError] = useState<string>('');
+  const [compareVerses, setCompareVerses] = useState<BibleVerse[]>([]);
+  const [loadingCompare, setLoadingCompare] = useState<boolean>(false);
   const initializedFromMemberRef = useRef(false);
 
-  // Navigation & Sidebar UI state
+  // Navigation, Offline & Daily Summary UI state
   const [navigatorOpen, setNavigatorOpen] = useState(false);
+  const [offlineModalOpen, setOfflineModalOpen] = useState(false);
+  const [offlineCoverage, setOfflineCoverage] = useState<Record<number, number>>({});
+  const [offlineCoverageTick, setOfflineCoverageTick] = useState(0);
+  const [dailySummaryOpen, setDailySummaryOpen] = useState<boolean>(() => {
+    try {
+      const todayKey = `senda_summary_seen_${toLocalDateStr()}`;
+      return localStorage.getItem(todayKey) !== '1';
+    } catch {
+      return false;
+    }
+  });
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('chat');
   const [selectedDebateId, setSelectedDebateId] = useState<string | null>(null);
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
@@ -248,6 +268,7 @@ function WorkspaceApp() {
         setMilestones([]);
         setAlmanacEntries([]);
         setRequests([]);
+        setPlans([]);
         setLiveSessionSeconds(0);
         pendingSecondsRef.current = 0;
         initializedFromMemberRef.current = false;
@@ -487,8 +508,13 @@ function WorkspaceApp() {
                     title:
                       msg.type === 'verse_ref'
                         ? `${msg.senderName} compartió ${msg.refBookName} ${msg.refChapter}:${msg.refVerse}`
-                        : `Mensaje de ${msg.senderName}`,
-                    body: msg.text,
+                        : msg.type === 'audio'
+                          ? `Nota de voz de ${msg.senderName}`
+                          : `Mensaje de ${msg.senderName}`,
+                    body:
+                      msg.type === 'audio'
+                        ? 'Te envió un audio en el chat'
+                        : msg.text,
                     actionLabel: msg.type === 'verse_ref' ? 'Ir al versículo' : 'Abrir chat',
                     onAction: () => {
                       if (msg.type === 'verse_ref') {
@@ -500,7 +526,12 @@ function WorkspaceApp() {
                     },
                   });
                 }
-                fireBrowserNotification(`Mensaje de ${msg.senderName}`, msg.text);
+                fireBrowserNotification(
+                  msg.type === 'audio'
+                    ? `Nota de voz de ${msg.senderName}`
+                    : `Mensaje de ${msg.senderName}`,
+                  msg.type === 'audio' ? 'Escúchala en Senda Juntos' : msg.text
+                );
               }
             }
           }
@@ -696,6 +727,20 @@ function WorkspaceApp() {
     return unsub;
   }, [authReady, uid, activeSpaceId, fireBrowserNotification]);
 
+  // Subscribe to shared reading plans
+  useEffect(() => {
+    if (!authReady || !uid || !activeSpaceId) return;
+    const path = `spaces/${activeSpaceId}/plans`;
+    const unsub = onSnapshot(
+      query(collection(db, path), orderBy('createdAt', 'desc'), limit(20)),
+      (snap) => {
+        setPlans(snap.docs.map((d) => d.data() as ReadingPlan));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, path)
+    );
+    return unsub;
+  }, [authReady, uid, activeSpaceId]);
+
   // Flush reading duration & daily streak activity
   const flushReadingActivity = useCallback(
     async (forceMarkToday: boolean) => {
@@ -822,23 +867,50 @@ function WorkspaceApp() {
     };
   }, [authReady, uid, activeSpaceId, me, flushReadingActivity]);
 
-  // Auto-migrate any deprecated translation code (e.g. PDT / BTX3) to RV1960
+  // Auto-migrate only unknown/legacy translation codes (keep RV1960, LBLA, NTV, PDT)
   const migratedTranslationRef = useRef(false);
   useEffect(() => {
     if (
       me &&
       activeSpaceId &&
       !migratedTranslationRef.current &&
-      me.translation !== 'RV1960' &&
-      me.translation !== 'LBLA'
+      !VALID_TRANSLATIONS.includes(me.translation)
     ) {
       migratedTranslationRef.current = true;
       void updateMemberPreferences(activeSpaceId, me.uid, { translation: 'RV1960' });
     }
   }, [me, activeSpaceId]);
 
-  // Fetch Bible chapter text
-  const translation: TranslationCode = me?.translation === 'LBLA' ? 'LBLA' : 'RV1960';
+  const translation: TranslationCode = VALID_TRANSLATIONS.includes(
+    me?.translation as TranslationCode
+  )
+    ? (me!.translation as TranslationCode)
+    : 'RV1960';
+
+  const compareTranslation: TranslationCode | '' =
+    me?.compareTranslation &&
+    VALID_TRANSLATIONS.includes(me.compareTranslation as TranslationCode) &&
+    me.compareTranslation !== translation
+      ? (me.compareTranslation as TranslationCode)
+      : '';
+
+  // Load IndexedDB offline coverage for current translation
+  useEffect(() => {
+    let cancelled = false;
+    void getOfflineCoverage(translation).then((cov) => {
+      if (!cancelled) setOfflineCoverage(cov);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [translation, offlineCoverageTick, verses.length]);
+
+  const offlineCachedCount = useMemo(
+    () => Object.values(offlineCoverage).reduce((sum, n) => sum + n, 0),
+    [offlineCoverage]
+  );
+
+  // Fetch primary Bible chapter text
   useEffect(() => {
     if (!activeSpaceId) return;
     let cancelled = false;
@@ -863,6 +935,30 @@ function WorkspaceApp() {
     };
   }, [activeSpaceId, translation, bookId, chapter]);
 
+  // Fetch secondary comparison Bible chapter text when comparator is enabled
+  useEffect(() => {
+    if (!activeSpaceId || !compareTranslation) {
+      setCompareVerses([]);
+      setLoadingCompare(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingCompare(true);
+    fetchChapter(compareTranslation, bookId, chapter)
+      .then((data) => {
+        if (!cancelled) setCompareVerses(data);
+      })
+      .catch(() => {
+        if (!cancelled) setCompareVerses([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingCompare(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSpaceId, compareTranslation, bookId, chapter]);
+
   // Debounced sync of live reading position to Firestore
   const lastSyncedPosRef = useRef('');
   const syncReadingState = useCallback(
@@ -876,21 +972,67 @@ function WorkspaceApp() {
     [activeSpaceId, uid, me]
   );
 
+  const syncFollowActive = Boolean(partner && me?.syncFollowUid === partner.uid);
+
+  // Follow partner chapter automatically when "Leer juntos" live sync is active
+  useEffect(() => {
+    if (!syncFollowActive || !partner) return;
+    if (partner.currentBookId !== bookId || partner.currentChapter !== chapter) {
+      const nextB = partner.currentBookId;
+      const nextC = partner.currentChapter;
+      const nextV = partner.currentVerse || 1;
+      setBookId(nextB);
+      setChapter(nextC);
+      setFocusVerse(nextV);
+      syncReadingState(nextB, nextC, nextV);
+    }
+  }, [
+    syncFollowActive,
+    partner?.currentBookId,
+    partner?.currentChapter,
+    partner?.currentVerse,
+    partner,
+    bookId,
+    chapter,
+    syncReadingState,
+  ]);
+
   const navigateTimerRef = useRef<number | null>(null);
   const handleNavigate = useCallback(
     (nextBookId: number, nextChapter: number, nextVerse = 1) => {
       setBookId(nextBookId);
       setChapter(nextChapter);
       setFocusVerse(nextVerse);
+      if (
+        syncFollowActive &&
+        partner &&
+        activeSpaceId &&
+        uid &&
+        (nextBookId !== partner.currentBookId || nextChapter !== partner.currentChapter)
+      ) {
+        void updateMemberPreferences(activeSpaceId, uid, { syncFollowUid: '' });
+      }
       if (navigateTimerRef.current) window.clearTimeout(navigateTimerRef.current);
       navigateTimerRef.current = window.setTimeout(() => {
         syncReadingState(nextBookId, nextChapter, nextVerse);
       }, 400);
     },
-    [syncReadingState]
+    [syncReadingState, syncFollowActive, partner, activeSpaceId, uid]
   );
 
   navigateToastRef.current = handleNavigate;
+
+  const handleToggleSyncFollow = useCallback(() => {
+    if (!activeSpaceId || !uid || !partner) return;
+    const nextUid = syncFollowActive ? '' : partner.uid;
+    void updateMemberPreferences(activeSpaceId, uid, { syncFollowUid: nextUid });
+    if (!syncFollowActive) {
+      setBookId(partner.currentBookId);
+      setChapter(partner.currentChapter);
+      setFocusVerse(partner.currentVerse || 1);
+      syncReadingState(partner.currentBookId, partner.currentChapter, partner.currentVerse || 1);
+    }
+  }, [activeSpaceId, uid, partner, syncFollowActive, syncReadingState]);
 
   const handleVerseFocus = useCallback(
     (verseNum: number) => {
@@ -901,6 +1043,45 @@ function WorkspaceApp() {
     },
     [bookId, chapter, syncReadingState]
   );
+
+  // Daily reading reminder scheduler (local time HH:MM)
+  useEffect(() => {
+    if (!me?.reminderTime) return;
+    const checkReminder = () => {
+      const targetTime = meRef.current?.reminderTime;
+      if (!targetTime) return;
+      const now = new Date();
+      const todayStr = toLocalDateStr(now);
+      if (meRef.current?.lastReadDate === todayStr) return;
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      if (`${hh}:${mm}` < targetTime) return;
+
+      const sentKey = `senda_rem_sent_${todayStr}`;
+      try {
+        if (localStorage.getItem(sentKey) === '1') return;
+        localStorage.setItem(sentKey, '1');
+      } catch {
+        return;
+      }
+
+      if (soundEnabledRef.current) playGentleChime('message');
+      pushToast({
+        id: `rem_${todayStr}`,
+        kind: 'message',
+        title: 'Recordatorio de lectura diaria',
+        body: 'Aún no registran su lectura de hoy. ¡Dediquen unos minutos juntos!',
+      });
+      fireBrowserNotification(
+        'Hora de su lectura diaria — Senda Juntos',
+        'Aún no registran su lectura de hoy para mantener su racha.'
+      );
+    };
+
+    checkReminder();
+    const timer = window.setInterval(checkReminder, 30_000);
+    return () => window.clearInterval(timer);
+  }, [me?.reminderTime, pushToast, fireBrowserNotification]);
 
   // Throttled live typing activity emitter
   const lastTypingSentRef = useRef<{ ctx: TypingContext; at: number }>({ ctx: '', at: 0 });
@@ -1212,8 +1393,13 @@ function WorkspaceApp() {
               ? `${m.senderName} te envió cariño`
               : m.type === 'verse_ref'
                 ? `${m.senderName} citó ${m.refBookName} ${m.refChapter}:${m.refVerse}`
-                : `Mensaje de ${m.senderName}`,
-          subtitle: m.text || 'Gesto enviado en el chat',
+                : m.type === 'audio'
+                  ? `${m.senderName} envió una nota de voz`
+                  : `Mensaje de ${m.senderName}`,
+          subtitle:
+            m.type === 'audio'
+              ? 'Escúchala en el chat'
+              : m.text || 'Gesto enviado en el chat',
           timeLabel: formatShortTime(m.createdAt),
           unread: ms > Math.max(me?.lastSeenChatAt?.toMillis?.() ?? 0, lastClearedNotifMs),
           sortMs: ms,
@@ -1425,6 +1611,16 @@ function WorkspaceApp() {
             onChangeTranslation={(next) =>
               void updateMemberPreferences(space.id, me.uid, { translation: next })
             }
+            compareTranslation={compareTranslation}
+            onChangeCompareTranslation={(next) =>
+              void updateMemberPreferences(space.id, me.uid, { compareTranslation: next })
+            }
+            offlineCachedCount={offlineCachedCount}
+            onOpenOfflineModal={() => setOfflineModalOpen(true)}
+            reminderTime={me.reminderTime ?? ''}
+            onReminderTimeChange={(nextTime) =>
+              void updateMemberPreferences(space.id, me.uid, { reminderTime: nextTime })
+            }
             fontScale={fontScale}
             onFontScaleChange={setFontScale}
             darkMode={darkMode}
@@ -1478,6 +1674,74 @@ function WorkspaceApp() {
           verses={verses}
           loadingVerses={loadingVerses}
           versesError={versesError}
+          compareTranslation={compareTranslation}
+          compareVerses={compareVerses}
+          loadingCompare={loadingCompare}
+          onChangeCompareTranslation={(next) =>
+            void updateMemberPreferences(space.id, me.uid, { compareTranslation: next })
+          }
+          syncFollowActive={syncFollowActive}
+          onToggleSyncFollow={handleToggleSyncFollow}
+          dailySummaryOpen={dailySummaryOpen}
+          onToggleDailySummary={() => {
+            setDailySummaryOpen((prev) => {
+              const next = !prev;
+              if (!next) {
+                try {
+                  localStorage.setItem(`senda_summary_seen_${toLocalDateStr()}`, '1');
+                } catch {
+                  // Ignore storage error
+                }
+              }
+              return next;
+            });
+          }}
+          dailySummarySlot={
+            dailySummaryOpen ? (
+              <DailySummaryCard
+                me={me}
+                partner={partner}
+                plans={plans}
+                requests={requests}
+                almanacEntries={almanacEntries}
+                onClose={() => {
+                  setDailySummaryOpen(false);
+                  try {
+                    localStorage.setItem(`senda_summary_seen_${toLocalDateStr()}`, '1');
+                  } catch {
+                    // Ignore storage error
+                  }
+                }}
+                onNavigateToVerse={(b, c, v) => handleNavigate(b, c, v)}
+                onShareVerseInChat={(b, c, v, text) => {
+                  void sendChatMessage({
+                    spaceId: space.id,
+                    senderId: me.uid,
+                    senderName: me.displayName,
+                    type: 'verse_ref',
+                    text,
+                    refBookId: b,
+                    refChapter: c,
+                    refVerse: v,
+                  });
+                  setSidebarTab('chat');
+                  setMobilePanelOpen(true);
+                }}
+                onOpenPlans={() => {
+                  setSidebarTab('progress');
+                  setMobilePanelOpen(true);
+                }}
+                onOpenRequests={() => {
+                  setSidebarTab('requests');
+                  setMobilePanelOpen(true);
+                }}
+                onOpenAlmanac={() => {
+                  setSidebarTab('almanac');
+                  setMobilePanelOpen(true);
+                }}
+              />
+            ) : null
+          }
           isChapterRead={isChapterRead}
           fontScale={fontScale}
           onFontScaleChange={setFontScale}
@@ -1517,6 +1781,7 @@ function WorkspaceApp() {
             almanacEntries={almanacEntries}
             requests={requests}
             milestones={milestones}
+            plans={plans}
             myProgressMap={myProgressMap}
             partnerProgressMap={partnerProgressMap}
             unreadChatCount={unreadChatCount}
@@ -1572,6 +1837,7 @@ function WorkspaceApp() {
                 almanacEntries={almanacEntries}
                 requests={requests}
                 milestones={milestones}
+                plans={plans}
                 myProgressMap={myProgressMap}
                 partnerProgressMap={partnerProgressMap}
                 unreadChatCount={unreadChatCount}
@@ -1604,9 +1870,27 @@ function WorkspaceApp() {
         translation={translation}
         myProgressMap={myProgressMap}
         partnerProgressMap={partnerProgressMap}
+        offlineCoverage={offlineCoverage}
         partnerName={partner?.displayName}
         onSelectChapter={(b, c, v) => handleNavigate(b, c, v ?? 1)}
         onToggleBookRead={(bId) => handleToggleEntireBookRead(bId)}
+        onDownloadBookOffline={async (bId) => {
+          const b = getBookById(bId);
+          const targets = Array.from({ length: b.chapters }, (_, i) => ({
+            bookId: b.bookId,
+            chapter: i + 1,
+          }));
+          await downloadOfflineChapters(translation, targets);
+          setOfflineCoverageTick((t) => t + 1);
+        }}
+        onOpenOfflineManager={() => setOfflineModalOpen(true)}
+      />
+
+      <OfflineDownloadModal
+        isOpen={offlineModalOpen}
+        onClose={() => setOfflineModalOpen(false)}
+        activeTranslation={translation}
+        onCoverageUpdated={() => setOfflineCoverageTick((t) => t + 1)}
       />
     </div>
   );

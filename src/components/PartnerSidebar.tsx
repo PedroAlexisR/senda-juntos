@@ -37,6 +37,7 @@ import type {
   Debate,
   DebateReply,
   ReadingMilestone,
+  ReadingPlan,
   Space,
   SpaceMember,
   TranslationCode,
@@ -50,6 +51,7 @@ import {
 } from '../utils/readingStats';
 import { AlmanacPanel } from './AlmanacPanel';
 import { CoupleChat } from './CoupleChat';
+import { ReadingPlansPanel } from './ReadingPlansPanel';
 import { RequestsPanel } from './RequestsPanel';
 
 export type SidebarTab =
@@ -74,6 +76,7 @@ interface PartnerSidebarProps {
   almanacEntries: AlmanacEntry[];
   requests: CoupleRequest[];
   milestones: ReadingMilestone[];
+  plans: ReadingPlan[];
   myProgressMap: Record<number, number[]>;
   partnerProgressMap: Record<number, number[]>;
   unreadChatCount: number;
@@ -108,6 +111,7 @@ export function PartnerSidebar({
   almanacEntries,
   requests,
   milestones,
+  plans,
   myProgressMap,
   partnerProgressMap,
   unreadChatCount,
@@ -122,6 +126,7 @@ export function PartnerSidebar({
   onNavigateToVerse,
 }: PartnerSidebarProps) {
   const [annFilter, setAnnFilter] = useState<'all' | 'mine' | 'partner'>('all');
+  const [progressView, setProgressView] = useState<'stats' | 'plans'>('stats');
 
   const [replies, setReplies] = useState<DebateReply[]>([]);
   const [replyText, setReplyText] = useState('');
@@ -262,87 +267,117 @@ export function PartnerSidebar({
 
   return (
     <aside className="w-full lg:w-[390px] xl:w-[420px] shrink-0 border-t lg:border-t-0 lg:border-l border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#191613] flex flex-col min-h-0 h-full">
-      {/* Segmented Navigation Tabs (2 neat rows of 3 so labels never truncate) */}
+      {/* Single-Row Icon-Only Navigation Bar */}
       <div className="p-2.5 border-b border-[#E5DFD3] dark:border-[#2E2924] shrink-0">
-        <div className="grid grid-cols-3 gap-1 p-1 bg-[#F3EFE6] dark:bg-[#24201C] rounded-lg">
+        <nav
+          aria-label="Secciones de pareja"
+          className="grid grid-cols-6 gap-1.5 p-1.5 bg-[#F3EFE6] dark:bg-[#24201C] rounded-xl"
+        >
           <button
             type="button"
             onClick={() => onTabChange('chat')}
-            className={`relative py-2 px-1.5 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+            title={unreadChatCount > 0 ? `Chat (${unreadChatCount})` : 'Chat'}
+            aria-label={unreadChatCount > 0 ? `Chat (${unreadChatCount} sin leer)` : 'Chat'}
+            aria-current={activeTab === 'chat' ? 'page' : undefined}
+            className={`relative h-11 rounded-lg flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]/40 ${
               activeTab === 'chat'
-                ? 'bg-white dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC] shadow-sm'
-                : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC]'
+                ? 'bg-white dark:bg-[#141210] text-[#1E3A8A] dark:text-[#93C5FD] shadow-sm'
+                : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC] hover:bg-white/40 dark:hover:bg-[#141210]/40'
             }`}
           >
-            <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-            <span>Chat{unreadChatCount > 0 ? ` (${unreadChatCount})` : ''}</span>
+            <MessageCircle className="w-5 h-5 shrink-0" />
+            {unreadChatCount > 0 && (
+              <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#9F1239] text-white text-[10px] font-semibold tabular-nums flex items-center justify-center leading-none">
+                {unreadChatCount > 9 ? '9+' : unreadChatCount}
+              </span>
+            )}
           </button>
 
           <button
             type="button"
             onClick={() => onTabChange('debates')}
-            className={`py-2 px-1.5 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+            title={openDebatesCount > 0 ? `Debates (${openDebatesCount} abiertos)` : 'Debates'}
+            aria-label={openDebatesCount > 0 ? `Debates (${openDebatesCount} abiertos)` : 'Debates'}
+            aria-current={activeTab === 'debates' ? 'page' : undefined}
+            className={`relative h-11 rounded-lg flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]/40 ${
               activeTab === 'debates'
-                ? 'bg-white dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC] shadow-sm'
-                : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC]'
+                ? 'bg-white dark:bg-[#141210] text-[#1E3A8A] dark:text-[#93C5FD] shadow-sm'
+                : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC] hover:bg-white/40 dark:hover:bg-[#141210]/40'
             }`}
           >
-            <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
-            <span>Debates{openDebatesCount > 0 ? ` (${openDebatesCount})` : ''}</span>
+            <MessageSquarePlus className="w-5 h-5 shrink-0" />
+            {openDebatesCount > 0 && (
+              <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#1E3A8A] text-white text-[10px] font-semibold tabular-nums flex items-center justify-center leading-none">
+                {openDebatesCount > 9 ? '9+' : openDebatesCount}
+              </span>
+            )}
           </button>
 
           <button
             type="button"
             onClick={() => onTabChange('annotations')}
-            className={`py-2 px-1.5 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+            title="Notas"
+            aria-label="Notas"
+            aria-current={activeTab === 'annotations' ? 'page' : undefined}
+            className={`h-11 rounded-lg flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]/40 ${
               activeTab === 'annotations'
-                ? 'bg-white dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC] shadow-sm'
-                : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC]'
+                ? 'bg-white dark:bg-[#141210] text-[#1E3A8A] dark:text-[#93C5FD] shadow-sm'
+                : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC] hover:bg-white/40 dark:hover:bg-[#141210]/40'
             }`}
           >
-            <Highlighter className="w-3.5 h-3.5 shrink-0" />
-            <span>Notas</span>
+            <Highlighter className="w-5 h-5 shrink-0" />
           </button>
 
           <button
             type="button"
             onClick={() => onTabChange('progress')}
-            className={`py-2 px-1.5 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+            title="Progreso"
+            aria-label="Progreso"
+            aria-current={activeTab === 'progress' ? 'page' : undefined}
+            className={`h-11 rounded-lg flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]/40 ${
               activeTab === 'progress'
-                ? 'bg-white dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC] shadow-sm'
-                : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC]'
+                ? 'bg-white dark:bg-[#141210] text-[#1E3A8A] dark:text-[#93C5FD] shadow-sm'
+                : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC] hover:bg-white/40 dark:hover:bg-[#141210]/40'
             }`}
           >
-            <TrendingUp className="w-3.5 h-3.5 shrink-0" />
-            <span>Progreso</span>
+            <TrendingUp className="w-5 h-5 shrink-0" />
           </button>
 
           <button
             type="button"
             onClick={() => onTabChange('almanac')}
-            className={`py-2 px-1.5 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+            title="Almanaque"
+            aria-label="Almanaque"
+            aria-current={activeTab === 'almanac' ? 'page' : undefined}
+            className={`h-11 rounded-lg flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]/40 ${
               activeTab === 'almanac'
-                ? 'bg-white dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC] shadow-sm'
-                : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC]'
+                ? 'bg-white dark:bg-[#141210] text-[#1E3A8A] dark:text-[#93C5FD] shadow-sm'
+                : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC] hover:bg-white/40 dark:hover:bg-[#141210]/40'
             }`}
           >
-            <CalendarDays className="w-3.5 h-3.5 shrink-0" />
-            <span>Almanaque</span>
+            <CalendarDays className="w-5 h-5 shrink-0" />
           </button>
 
           <button
             type="button"
             onClick={() => onTabChange('requests')}
-            className={`py-2 px-1.5 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+            title={pendingRequestsCount > 0 ? `Peticiones (${pendingRequestsCount} pendientes)` : 'Peticiones'}
+            aria-label={pendingRequestsCount > 0 ? `Peticiones (${pendingRequestsCount} pendientes)` : 'Peticiones'}
+            aria-current={activeTab === 'requests' ? 'page' : undefined}
+            className={`relative h-11 rounded-lg flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]/40 ${
               activeTab === 'requests'
-                ? 'bg-white dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC] shadow-sm'
-                : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC]'
+                ? 'bg-white dark:bg-[#141210] text-[#1E3A8A] dark:text-[#93C5FD] shadow-sm'
+                : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC] hover:bg-white/40 dark:hover:bg-[#141210]/40'
             }`}
           >
-            <HandHeart className="w-3.5 h-3.5 shrink-0" />
-            <span>Peticiones{pendingRequestsCount > 0 ? ` (${pendingRequestsCount})` : ''}</span>
+            <HandHeart className="w-5 h-5 shrink-0" />
+            {pendingRequestsCount > 0 && (
+              <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#9F1239] text-white text-[10px] font-semibold tabular-nums flex items-center justify-center leading-none">
+                {pendingRequestsCount > 9 ? '9+' : pendingRequestsCount}
+              </span>
+            )}
           </button>
-        </div>
+        </nav>
       </div>
 
       {/* TAB 1: CHAT & AFFECTIONATE NUDGES */}
@@ -587,21 +622,56 @@ export function PartnerSidebar({
         </div>
       )}
 
-      {/* TAB 4: COOPERATIVE READING PROGRESS & STATS ZONE */}
+      {/* TAB 4: COOPERATIVE READING PROGRESS, STATS & SHARED PLANS */}
       {activeTab === 'progress' && (
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
-          {/* Streaks & Reading Time Zone */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="font-display text-2xl font-semibold">Estadísticas y progreso</h3>
-              <button
-                type="button"
-                onClick={onOpenBookNavigator}
-                className="text-xs font-medium text-[#1E3A8A] dark:text-[#93C5FD] hover:underline cursor-pointer shrink-0"
-              >
-                Marcar libro
-              </button>
-            </div>
+        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#F3EFE6] dark:bg-[#24201C]">
+            <button
+              type="button"
+              onClick={() => setProgressView('stats')}
+              className={`py-1.5 px-2 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                progressView === 'stats'
+                  ? 'bg-white dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC] shadow-xs'
+                  : 'text-[#6B655E] dark:text-[#A8A095]'
+              }`}
+            >
+              Estadísticas
+            </button>
+            <button
+              type="button"
+              onClick={() => setProgressView('plans')}
+              className={`py-1.5 px-2 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                progressView === 'plans'
+                  ? 'bg-white dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC] shadow-xs'
+                  : 'text-[#6B655E] dark:text-[#A8A095]'
+              }`}
+            >
+              Planes ({plans.filter((p) => p.status === 'active').length})
+            </button>
+          </div>
+
+          {progressView === 'plans' ? (
+            <ReadingPlansPanel
+              space={space}
+              me={me}
+              partner={partner}
+              plans={plans}
+              onNavigateToVerse={onNavigateToVerse}
+            />
+          ) : (
+            <div className="space-y-6">
+              {/* Streaks & Reading Time Zone */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-display text-2xl font-semibold">Estadísticas y progreso</h3>
+                  <button
+                    type="button"
+                    onClick={onOpenBookNavigator}
+                    className="text-xs font-medium text-[#1E3A8A] dark:text-[#93C5FD] hover:underline cursor-pointer shrink-0"
+                  >
+                    Marcar libro
+                  </button>
+                </div>
 
             <div className="grid grid-cols-2 gap-2.5">
               <div className="p-3.5 rounded-xl border border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210]">
@@ -860,6 +930,8 @@ export function PartnerSidebar({
               </div>
             )}
           </div>
+            </div>
+          )}
         </div>
       )}
 

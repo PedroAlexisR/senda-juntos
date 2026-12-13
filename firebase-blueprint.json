@@ -147,7 +147,7 @@
         },
         "translation": {
           "type": "string",
-          "enum": ["RV1960", "LBLA"]
+          "enum": ["RV1960", "LBLA", "NTV", "PDT"]
         },
         "currentBookId": {
           "type": "integer"
@@ -214,6 +214,18 @@
         "lastActiveAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "compareTranslation": {
+          "type": "string",
+          "enum": ["", "RV1960", "LBLA", "NTV", "PDT"]
+        },
+        "syncFollowUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "reminderTime": {
+          "type": "string",
+          "maxLength": 5
         },
         "createdAt": {
           "type": "string",
@@ -357,7 +369,7 @@
         },
         "type": {
           "type": "string",
-          "enum": ["text", "nudge", "verse_ref"]
+          "enum": ["text", "nudge", "verse_ref", "audio"]
         },
         "text": {
           "type": "string",
@@ -378,6 +390,13 @@
           "type": "integer"
         },
         "refVerse": {
+          "type": "integer"
+        },
+        "audioData": {
+          "type": "string",
+          "maxLength": 320000
+        },
+        "audioDurationSec": {
           "type": "integer"
         },
         "replyToId": {
@@ -804,6 +823,72 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ReadingPlan": {
+      "title": "ReadingPlan",
+      "description": "Shared devotional Bible reading plan for a couple with per-member day completion.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "presetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "startDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "dailyTarget": {
+          "type": "integer"
+        },
+        "totalDays": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed", "paused"]
+        },
+        "completedByMember": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "presetId",
+        "title",
+        "createdBy",
+        "startDate",
+        "dailyTarget",
+        "totalDays",
+        "status",
+        "completedByMember",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -858,6 +943,10 @@
     "/spaces/{spaceId}/requests/{requestId}": {
       "schema": { "$ref": "#/entities/CoupleRequest" },
       "description": "Prayer and Bible reading petitions between partners."
+    },
+    "/spaces/{spaceId}/plans/{planId}": {
+      "schema": { "$ref": "#/entities/ReadingPlan" },
+      "description": "Shared couple devotional Bible reading plans and progress."
     }
   }
 }

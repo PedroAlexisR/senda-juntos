@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, Check, CheckCheck, Search, X } from 'lucide-react';
+import { ArrowRight, BookOpen, Check, CheckCheck, Download, HardDrive, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { BIBLE_BOOKS } from '../data/bibleBooks';
 import { searchBibleVerses, type BibleSearchHit } from '../services/bibleApi';
@@ -12,9 +12,12 @@ interface BookNavigatorModalProps {
   translation: TranslationCode;
   myProgressMap: Record<number, number[]>;
   partnerProgressMap: Record<number, number[]>;
+  offlineCoverage: Record<number, number>;
   partnerName?: string;
   onSelectChapter: (bookId: number, chapter: number, verse?: number) => void;
   onToggleBookRead: (bookId: number) => Promise<void> | void;
+  onDownloadBookOffline: (bookId: number) => Promise<void> | void;
+  onOpenOfflineManager: () => void;
 }
 
 export function BookNavigatorModal({
@@ -25,11 +28,15 @@ export function BookNavigatorModal({
   translation,
   myProgressMap,
   partnerProgressMap,
+  offlineCoverage,
   partnerName,
   onSelectChapter,
   onToggleBookRead,
+  onDownloadBookOffline,
+  onOpenOfflineManager,
 }: BookNavigatorModalProps) {
   const [togglingBook, setTogglingBook] = useState(false);
+  const [downloadingBookId, setDownloadingBookId] = useState<number | null>(null);
   const [tab, setTab] = useState<'books' | 'search'>('books');
   const [testament, setTestament] = useState<'ALL' | 'AT' | 'NT'>('ALL');
   const [bookFilter, setBookFilter] = useState('');
@@ -82,6 +89,8 @@ export function BookNavigatorModal({
 
   const myChapters = myProgressMap[selectedBook.bookId] ?? [];
   const partnerChapters = partnerProgressMap[selectedBook.bookId] ?? [];
+  const selectedBookOfflineCount = offlineCoverage[selectedBook.bookId] ?? 0;
+  const selectedBookIsOffline = selectedBookOfflineCount >= selectedBook.chapters;
 
   return (
     <div
@@ -91,8 +100,8 @@ export function BookNavigatorModal({
       aria-label="Navegar libros y buscar en la Biblia"
     >
       <div className="bg-[#FBF9F5] dark:bg-[#1E1B18] border border-[#E5DFD3] dark:border-[#2E2924] rounded-xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#E5DFD3] dark:border-[#2E2924] flex items-center justify-between gap-4">
-          <div className="flex items-center gap-1 p-1 bg-[#F3EFE6] dark:bg-[#29241F] rounded-lg">
+        <div className="px-6 py-4 border-b border-[#E5DFD3] dark:border-[#2E2924] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-1 p-1 bg-[#F3EFE6] dark:bg-[#29241F] rounded-lg min-w-0">
             <button
               type="button"
               onClick={() => setTab('books')}
@@ -116,14 +125,27 @@ export function BookNavigatorModal({
               Buscar palabra en la Biblia
             </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar navegador bíblico"
-            className="p-2 rounded-lg text-[#6B655E] hover:text-[#1C1917] dark:hover:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenOfflineManager();
+              }}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#141210] text-xs font-medium text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] cursor-pointer"
+            >
+              <HardDrive className="w-3.5 h-3.5 text-[#1E3A8A] dark:text-[#93C5FD]" />
+              Sin internet
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Cerrar navegador bíblico"
+              className="p-2 rounded-lg text-[#6B655E] hover:text-[#1C1917] dark:hover:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {tab === 'books' ? (
@@ -162,6 +184,7 @@ export function BookNavigatorModal({
                 {filteredBooks.map((book) => {
                   const mine = (myProgressMap[book.bookId] ?? []).length;
                   const theirs = (partnerProgressMap[book.bookId] ?? []).length;
+                  const offlineCount = offlineCoverage[book.bookId] ?? 0;
                   const active = selectedBook.bookId === book.bookId;
                   return (
                     <button
@@ -175,8 +198,14 @@ export function BookNavigatorModal({
                       }`}
                     >
                       <div>
-                        <p className="text-sm font-medium text-[#1C1917] dark:text-[#EAE5DC]">
-                          {book.name}
+                        <p className="text-sm font-medium text-[#1C1917] dark:text-[#EAE5DC] flex items-center gap-1.5">
+                          <span>{book.name}</span>
+                          {offlineCount >= book.chapters && (
+                            <HardDrive
+                              className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0"
+                              aria-label="Disponible sin conexión"
+                            />
+                          )}
                         </p>
                         <p className="text-xs text-[#6B655E] dark:text-[#A8A095]">
                           {book.category} · {book.chapters} cap.
@@ -216,26 +245,60 @@ export function BookNavigatorModal({
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={togglingBook}
-                  onClick={() => {
-                    setTogglingBook(true);
-                    Promise.resolve(onToggleBookRead(selectedBook.bookId)).finally(() =>
-                      setTogglingBook(false)
-                    );
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
-                    myChapters.length >= selectedBook.chapters
-                      ? 'bg-emerald-700 border-emerald-700 text-white hover:bg-emerald-800'
-                      : 'border-[#1E3A8A]/35 bg-[#1E3A8A]/8 text-[#1E3A8A] dark:text-[#93C5FD] dark:border-[#93C5FD]/35 hover:bg-[#1E3A8A]/15'
-                  }`}
-                >
-                  <CheckCheck className="w-3.5 h-3.5" />
-                  {myChapters.length >= selectedBook.chapters
-                    ? 'Libro leído (desmarcar)'
-                    : 'Marcar todo el libro'}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={downloadingBookId === selectedBook.bookId || selectedBookIsOffline}
+                    onClick={() => {
+                      setDownloadingBookId(selectedBook.bookId);
+                      Promise.resolve(onDownloadBookOffline(selectedBook.bookId)).finally(() =>
+                        setDownloadingBookId(null)
+                      );
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-65 ${
+                      selectedBookIsOffline
+                        ? 'border-emerald-600/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                        : 'border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F]'
+                    }`}
+                  >
+                    {selectedBookIsOffline ? (
+                      <>
+                        <HardDrive className="w-3.5 h-3.5" />
+                        Sin internet listo
+                      </>
+                    ) : (
+                      <>
+                        <Download className="w-3.5 h-3.5" />
+                        {downloadingBookId === selectedBook.bookId
+                          ? 'Descargando...'
+                          : selectedBookOfflineCount > 0
+                            ? `Descargar (${selectedBookOfflineCount}/${selectedBook.chapters})`
+                            : 'Guardar sin internet'}
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={togglingBook}
+                    onClick={() => {
+                      setTogglingBook(true);
+                      Promise.resolve(onToggleBookRead(selectedBook.bookId)).finally(() =>
+                        setTogglingBook(false)
+                      );
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                      myChapters.length >= selectedBook.chapters
+                        ? 'bg-emerald-700 border-emerald-700 text-white hover:bg-emerald-800'
+                        : 'border-[#1E3A8A]/35 bg-[#1E3A8A]/8 text-[#1E3A8A] dark:text-[#93C5FD] dark:border-[#93C5FD]/35 hover:bg-[#1E3A8A]/15'
+                    }`}
+                  >
+                    <CheckCheck className="w-3.5 h-3.5" />
+                    {myChapters.length >= selectedBook.chapters
+                      ? 'Libro leído (desmarcar)'
+                      : 'Marcar todo el libro'}
+                  </button>
+                </div>
               </div>
 
               <div className="mt-4 grid grid-cols-5 sm:grid-cols-6 gap-2">

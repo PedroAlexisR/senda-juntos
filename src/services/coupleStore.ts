@@ -28,6 +28,7 @@ import type {
   MemberAccent,
   MilestoneKind,
   NudgeKind,
+  ReadingPlanStatus,
   SpaceMember,
   TranslationCode,
   TypingContext,
@@ -145,6 +146,9 @@ export async function createCoupleSpace(user: User, rawSpaceName: string): Promi
       inviteCode,
       accent: 'lapis' as MemberAccent,
       translation: 'RV1960' as TranslationCode,
+      compareTranslation: '' as TranslationCode | '',
+      syncFollowUid: '',
+      reminderTime: '',
       currentBookId: defaultBook.bookId,
       currentBookName: defaultBook.name,
       currentChapter: 23,
@@ -230,6 +234,9 @@ export async function joinCoupleSpaceByCode(user: User, rawCode: string): Promis
       inviteCode,
       accent: 'terracotta' as MemberAccent,
       translation: 'RV1960' as TranslationCode,
+      compareTranslation: '' as TranslationCode | '',
+      syncFollowUid: '',
+      reminderTime: '',
       currentBookId: defaultBook.bookId,
       currentBookName: defaultBook.name,
       currentChapter: 23,
@@ -366,11 +373,28 @@ export async function updateBookmark(
 export async function updateMemberPreferences(
   spaceId: string,
   uid: string,
-  prefs: { translation?: TranslationCode; accent?: MemberAccent; displayName?: string }
+  prefs: {
+    translation?: TranslationCode;
+    compareTranslation?: TranslationCode | '';
+    syncFollowUid?: string;
+    reminderTime?: string;
+    accent?: MemberAccent;
+    displayName?: string;
+  }
 ): Promise<void> {
   const path = `spaces/${spaceId}/members/${uid}`;
   const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
   if (prefs.translation) payload.translation = prefs.translation;
+  if (prefs.compareTranslation !== undefined) {
+    payload.compareTranslation = prefs.compareTranslation;
+  }
+  if (prefs.syncFollowUid !== undefined) {
+    payload.syncFollowUid = clampStr(prefs.syncFollowUid, 128, '');
+  }
+  if (prefs.reminderTime !== undefined) {
+    const cleanTime = prefs.reminderTime.trim();
+    payload.reminderTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(cleanTime) ? cleanTime : '';
+  }
   if (prefs.accent) payload.accent = prefs.accent;
   if (prefs.displayName !== undefined) {
     payload.displayName = clampStr(prefs.displayName, 80, 'Lector');
@@ -546,17 +570,21 @@ export async function sendChatMessage(params: {
   spaceId: string;
   senderId: string;
   senderName: string;
-  type: 'text' | 'nudge' | 'verse_ref';
+  type: 'text' | 'nudge' | 'verse_ref' | 'audio';
   text: string;
   nudgeKind?: NudgeKind;
   refBookId?: number;
   refChapter?: number;
   refVerse?: number;
+  audioData?: string;
+  audioDurationSec?: number;
   replyTo?: { id: string; senderName: string; text: string } | null;
 }): Promise<void> {
   const msgId = makeId('msg');
   const path = `spaces/${params.spaceId}/messages/${msgId}`;
   const refBook = params.refBookId ? getBookById(params.refBookId) : null;
+  const cleanAudio = params.audioData ? params.audioData.slice(0, 320000) : '';
+  const cleanDuration = Math.max(0, Math.min(45, Math.round(params.audioDurationSec ?? 0)));
 
   try {
     await setDoc(doc(db, 'spaces', params.spaceId, 'messages', msgId), {
@@ -570,6 +598,7 @@ export async function sendChatMessage(params: {
       refBookName: refBook ? clampStr(refBook.name, 40, '') : '',
       refChapter: params.refChapter ?? 0,
       refVerse: params.refVerse ?? 0,
+      ...(cleanAudio ? { audioData: cleanAudio, audioDurationSec: cleanDuration } : {}),
       replyToId: clampStr(params.replyTo?.id, 128, ''),
       replyToSender: clampStr(params.replyTo?.senderName, 80, ''),
       replyToText: clampStr(params.replyTo?.text, 300, ''),
@@ -610,6 +639,7 @@ export async function deleteChatMessage(spaceId: string, messageId: string): Pro
   try {
     await updateDoc(doc(db, 'spaces', spaceId, 'messages', messageId), {
       text: '',
+      audioData: '',
       isDeleted: true,
       pinned: false,
       updatedAt: serverTimestamp(),
@@ -970,6 +1000,88 @@ export async function deleteCoupleRequest(spaceId: string, requestId: string): P
   const path = `spaces/${spaceId}/requests/${requestId}`;
   try {
     await deleteDoc(doc(db, 'spaces', spaceId, 'requests', requestId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createReadingPlan(params: {
+  spaceId: string;
+  presetId: string;
+  title: string;
+  createdBy: string;
+  startDate: string;
+  dailyTarget: number;
+  totalDays: number;
+}): Promise<string> {
+  const planId = makeId('pln');
+  const path = `spaces/${params.spaceId}/plans/${planId}`;
+  try {
+    await setDoc(doc(db, 'spaces', params.spaceId, 'plans', planId), {
+      id: planId,
+      presetId: clampStr(params.presetId, 128, 'gospels-30'),
+      title: clampStr(params.title, 100, 'Plan de lectura'),
+      createdBy: params.createdBy,
+      startDate: params.startDate,
+      dailyTarget: Math.max(1, Math.min(20, Math.round(params.dailyTarget))),
+      totalDays: Math.max(1, Math.min(366, Math.round(params.totalDays))),
+      status: 'active' as ReadingPlanStatus,
+      completedByMember: {
+        [params.createdBy]: [],
+      },
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return planId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function togglePlanDayCompleted(
+  spaceId: string,
+  planId: string,
+  uid: string,
+  dayNumber: number,
+  currentCompletedDays: number[]
+): Promise<boolean> {
+  const path = `spaces/${spaceId}/plans/${planId}`;
+  const exists = currentCompletedDays.includes(dayNumber);
+  const nextDays = exists
+    ? currentCompletedDays.filter((d) => d !== dayNumber)
+    : [...currentCompletedDays, dayNumber].sort((a, b) => a - b).slice(0, 366);
+
+  try {
+    await updateDoc(doc(db, 'spaces', spaceId, 'plans', planId), {
+      [`completedByMember.${uid}`]: nextDays,
+      updatedAt: serverTimestamp(),
+    });
+    return !exists;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateReadingPlanStatus(
+  spaceId: string,
+  planId: string,
+  status: ReadingPlanStatus
+): Promise<void> {
+  const path = `spaces/${spaceId}/plans/${planId}`;
+  try {
+    await updateDoc(doc(db, 'spaces', spaceId, 'plans', planId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteReadingPlan(spaceId: string, planId: string): Promise<void> {
+  const path = `spaces/${spaceId}/plans/${planId}`;
+  try {
+    await deleteDoc(doc(db, 'spaces', spaceId, 'plans', planId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

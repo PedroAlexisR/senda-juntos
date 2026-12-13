@@ -1,7 +1,10 @@
 import {
+  Bell,
   Bookmark,
   Check,
+  Columns2,
   Download,
+  HardDrive,
   LogOut,
   Moon,
   Settings,
@@ -19,6 +22,12 @@ import { getViewportClampedPopoverStyle } from '../utils/popoverPosition';
 interface SettingsMenuProps {
   translation: TranslationCode;
   onChangeTranslation: (translation: TranslationCode) => void;
+  compareTranslation: TranslationCode | '';
+  onChangeCompareTranslation: (translation: TranslationCode | '') => void;
+  offlineCachedCount: number;
+  onOpenOfflineModal: () => void;
+  reminderTime: string;
+  onReminderTimeChange: (time: string) => void;
   fontScale: 'sm' | 'md' | 'lg';
   onFontScaleChange: (scale: 'sm' | 'md' | 'lg') => void;
   darkMode: boolean;
@@ -31,6 +40,12 @@ interface SettingsMenuProps {
 export function SettingsMenu({
   translation,
   onChangeTranslation,
+  compareTranslation,
+  onChangeCompareTranslation,
+  offlineCachedCount,
+  onOpenOfflineModal,
+  reminderTime,
+  onReminderTimeChange,
   fontScale,
   onFontScaleChange,
   darkMode,
@@ -163,6 +178,44 @@ export function SettingsMenu({
                 </div>
               </div>
 
+              {/* Parallel Translation Comparison */}
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6B655E] dark:text-[#A8A095] mb-2 flex items-center gap-1.5">
+                  <Columns2 className="w-3.5 h-3.5" />
+                  Comparar versículos con
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onChangeCompareTranslation('')}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                      compareTranslation === ''
+                        ? 'border-[#1E3A8A] bg-[#1E3A8A]/10 text-[#1E3A8A] dark:border-[#93C5FD]/60 dark:text-[#93C5FD]'
+                        : 'border-[#E5DFD3] dark:border-[#2E2924] text-[#6B655E] dark:text-[#A8A095] hover:bg-[#F3EFE6] dark:hover:bg-[#24201C]'
+                    }`}
+                  >
+                    Ninguna
+                  </button>
+                  {BIBLE_TRANSLATIONS.filter((t) => t.code !== translation).map((item) => {
+                    const active = compareTranslation === item.code;
+                    return (
+                      <button
+                        key={item.code}
+                        type="button"
+                        onClick={() => onChangeCompareTranslation(item.code)}
+                        className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[#1E3A8A] bg-[#1E3A8A]/10 text-[#1E3A8A] dark:border-[#93C5FD]/60 dark:text-[#93C5FD]'
+                            : 'border-[#E5DFD3] dark:border-[#2E2924] text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#24201C]'
+                        }`}
+                      >
+                        {item.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Font Scale */}
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6B655E] dark:text-[#A8A095] mb-2">
@@ -192,8 +245,65 @@ export function SettingsMenu({
                 </div>
               </div>
 
+              {/* Daily Reading Reminder */}
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6B655E] dark:text-[#A8A095] flex items-center gap-1.5">
+                    <Bell className="w-3.5 h-3.5" />
+                    Recordatorio diario
+                  </p>
+                  {reminderTime && (
+                    <button
+                      type="button"
+                      onClick={() => onReminderTimeChange('')}
+                      className="text-[11px] font-medium text-[#9F1239] dark:text-[#FDA4AF] hover:underline cursor-pointer"
+                    >
+                      Desactivar
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="time"
+                    value={reminderTime}
+                    onChange={(e) => onReminderTimeChange(e.target.value)}
+                    aria-label="Hora de recordatorio diario"
+                    className="flex-1 px-2.5 py-1.5 rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] text-xs font-medium tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/35"
+                  />
+                  {!reminderTime && (
+                    <button
+                      type="button"
+                      onClick={() => onReminderTimeChange('20:00')}
+                      className="px-2.5 py-1.5 rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] text-xs font-medium hover:bg-[#F3EFE6] dark:hover:bg-[#24201C] cursor-pointer shrink-0"
+                    >
+                      20:00
+                    </button>
+                  )}
+                </div>
+                <p className="mt-1 text-[11px] text-[#6B655E] dark:text-[#A8A095]">
+                  Te avisa si aún no has leído hoy para cuidar su racha.
+                </p>
+              </div>
+
               {/* General Actions */}
               <div className="pt-2 border-t border-[#E5DFD3] dark:border-[#2E2924] space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    onOpenOfflineModal();
+                  }}
+                  className="w-full px-3 py-2 rounded-lg text-xs font-medium text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <HardDrive className="w-4 h-4 text-[#1E3A8A] dark:text-[#93C5FD]" />
+                    Lectura sin internet
+                  </span>
+                  <span className="text-[11px] text-[#6B655E] dark:text-[#A8A095] tabular-nums">
+                    {offlineCachedCount > 0 ? `${offlineCachedCount} cap.` : 'Descargar'}
+                  </span>
+                </button>
+
                 <button
                   type="button"
                   onClick={onToggleDarkMode}

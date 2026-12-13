@@ -1,6 +1,6 @@
 import type { Timestamp } from 'firebase/firestore';
 
-export type TranslationCode = 'RV1960' | 'LBLA';
+export type TranslationCode = 'RV1960' | 'LBLA' | 'NTV' | 'PDT';
 
 export interface BibleTranslationOption {
   code: TranslationCode;
@@ -11,6 +11,8 @@ export interface BibleTranslationOption {
 export const BIBLE_TRANSLATIONS: BibleTranslationOption[] = [
   { code: 'RV1960', shortLabel: 'RV60', name: 'Reina Valera 1960 (RV60)' },
   { code: 'LBLA', shortLabel: 'LBLA', name: 'La Biblia de las Américas (LBLA)' },
+  { code: 'NTV', shortLabel: 'NTV', name: 'Nueva Traducción Viviente (NTV)' },
+  { code: 'PDT', shortLabel: 'PDT', name: 'Palabra de Dios para Todos (PDT)' },
 ];
 
 export type HighlightColor = 'amber' | 'emerald' | 'sky' | 'rose';
@@ -79,6 +81,9 @@ export interface SpaceMember {
   typingUpdatedAt?: Timestamp;
   lastSeenChatAt?: Timestamp;
   lastActiveAt?: Timestamp;
+  compareTranslation?: TranslationCode | '';
+  syncFollowUid?: string;
+  reminderTime?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -108,13 +113,15 @@ export interface ChatMessage {
   id: string;
   senderId: string;
   senderName: string;
-  type: 'text' | 'nudge' | 'verse_ref';
+  type: 'text' | 'nudge' | 'verse_ref' | 'audio';
   text: string;
   nudgeKind: NudgeKind;
   refBookId: number;
   refBookName: string;
   refChapter: number;
   refVerse: number;
+  audioData?: string;
+  audioDurationSec?: number;
   replyToId?: string;
   replyToSender?: string;
   replyToText?: string;
@@ -223,3 +230,18 @@ export interface CoupleRequest {
   updatedAt?: Timestamp;
 }
 
+export type ReadingPlanStatus = 'active' | 'completed' | 'paused';
+
+export interface ReadingPlan {
+  id: string;
+  presetId: string;
+  title: string;
+  createdBy: string;
+  startDate: string; // YYYY-MM-DD
+  dailyTarget: number;
+  totalDays: number;
+  status: ReadingPlanStatus;
+  completedByMember: Record<string, number[]>;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
