@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#1E3A8A" />
+  <rect x="28" y="28" width="456" height="456" rx="92" fill="none" stroke="#FBF9F5" stroke-opacity="0.14" stroke-width="4" />
+  <!-- Open Bible Left & Right Pages -->
+  <path d="M256 154 C216 134 152 134 114 150 L114 344 C152 330 216 332 256 354 Z" fill="#FBF9F5" />
+  <path d="M256 154 C296 134 360 134 398 150 L398 344 C360 330 296 332 256 354 Z" fill="#F3EFE6" />
+  <!-- Spine Accent -->
+  <line x1="256" y1="154" x2="256" y2="354" stroke="#1E3A8A" stroke-opacity="0.22" stroke-width="5" />
+  <!-- Subtle Script Lines -->
+  <line x1="142" y1="192" x2="226" y2="192" stroke="#1E3A8A" stroke-opacity="0.28" stroke-width="8" stroke-linecap="round" />
+  <line x1="142" y1="226" x2="226" y2="226" stroke="#1E3A8A" stroke-opacity="0.22" stroke-width="8" stroke-linecap="round" />
+  <line x1="142" y1="260" x2="212" y2="260" stroke="#1E3A8A" stroke-opacity="0.22" stroke-width="8" stroke-linecap="round" />
+  <line x1="286" y1="192" x2="370" y2="192" stroke="#1E3A8A" stroke-opacity="0.28" stroke-width="8" stroke-linecap="round" />
+  <line x1="286" y1="226" x2="370" y2="226" stroke="#1E3A8A" stroke-opacity="0.22" stroke-width="8" stroke-linecap="round" />
+  <line x1="286" y1="260" x2="356" y2="260" stroke="#1E3A8A" stroke-opacity="0.22" stroke-width="8" stroke-linecap="round" />
+  <!-- Two Partner Bookmark Ribbons -->
+  <path d="M214 338 L214 406 L230 392 L246 406 L246 348 Z" fill="#9F1239" />
+  <path d="M266 348 L266 406 L282 392 L298 406 L298 338 Z" fill="#D97706" />
+  <!-- Small Cross / Light Above Spine -->
+  <rect x="251" y="90" width="10" height="44" rx="5" fill="#FDE68A" />
+  <rect x="237" y="103" width="38" height="10" rx="5" fill="#FDE68A" />
+</svg>

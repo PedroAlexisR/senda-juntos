@@ -22,7 +22,9 @@ import {
   NotificationMenu,
   type NotificationFeedItem,
 } from './components/NotificationMenu';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PartnerSidebar, type SidebarTab } from './components/PartnerSidebar';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { getBookById } from './data/bibleBooks';
 import {
   auth,
@@ -986,6 +988,7 @@ function WorkspaceApp() {
 
         {/* Zone 3: Primary Action & Notification Center */}
         <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton compactOnMobile />
           <NotificationMenu
             items={notificationFeed}
             unreadCount={totalUnreadNotifications}
@@ -1148,6 +1151,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <WorkspaceApp />
+      <OfflineIndicator />
     </ErrorBoundary>
   );
 }

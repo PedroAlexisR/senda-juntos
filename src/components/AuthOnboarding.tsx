@@ -3,6 +3,7 @@ import { ArrowRight, BookOpen, HeartHandshake, LogOut, Sparkles } from 'lucide-r
 import { useState } from 'react';
 import { signInWithGoogle, signOutUser } from '../firebase';
 import { createCoupleSpace, joinCoupleSpaceByCode } from '../services/coupleStore';
+import { PWAInstallButton } from './PWAInstallButton';
 import welcomeTableImg from '../assets/images/welcome_scripture_table_1797128887577.jpg';
 
 interface AuthOnboardingProps {
@@ -71,25 +72,28 @@ export function AuthOnboarding({ user, initialJoinCode, onSpaceReady }: AuthOnbo
         <span className="font-display text-2xl font-semibold tracking-tight whitespace-nowrap shrink-0">
           Senda Juntos
         </span>
-        {user ? (
-          <button
-            type="button"
-            onClick={() => void signOutUser()}
-            className="inline-flex items-center gap-2 text-xs font-medium text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Cerrar sesión
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => void handleLogin()}
-            disabled={busy}
-            className="px-4 py-2 text-xs font-medium rounded-lg bg-[#1E3A8A] text-white hover:bg-[#1E3A8A]/90 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-          >
-            Entrar con Google
-          </button>
-        )}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <PWAInstallButton compactOnMobile />
+          {user ? (
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              className="inline-flex items-center gap-2 text-xs font-medium text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Cerrar sesión
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleLogin()}
+              disabled={busy}
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-[#1E3A8A] text-white hover:bg-[#1E3A8A]/90 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              Entrar con Google
+            </button>
+          )}
+        </div>
       </header>
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-6 lg:px-12 py-12 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
