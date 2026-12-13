@@ -3,6 +3,7 @@ import {
   Bookmark,
   BookOpenCheck,
   Check,
+  CheckCheck,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -12,6 +13,7 @@ import {
   Send,
   Trash2,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { getBookById } from '../data/bibleBooks';
@@ -32,6 +34,8 @@ import type {
   Space,
   SpaceMember,
   TranslationCode,
+  TypingContext,
+  VerseAlert,
 } from '../types';
 
 interface BibleReaderProps {
@@ -47,6 +51,9 @@ interface BibleReaderProps {
   isChapterRead: boolean;
   annotations: Annotation[];
   debates: Debate[];
+  latestSentAlert: VerseAlert | null;
+  partnerTyping: TypingContext;
+  onTypingActivity: (ctx: TypingContext) => void;
   onNavigate: (bookId: number, chapter: number, verse?: number) => void;
   onVerseFocus: (verse: number) => void;
   onToggleChapterRead: () => void;
@@ -83,6 +90,9 @@ export function BibleReader({
   isChapterRead,
   annotations,
   debates,
+  latestSentAlert,
+  partnerTyping,
+  onTypingActivity,
   onNavigate,
   onVerseFocus,
   onToggleChapterRead,
@@ -103,6 +113,7 @@ export function BibleReader({
   const [actionBusy, setActionBusy] = useState(false);
   const [feedbackToast, setFeedbackToast] = useState('');
   const [copiedInvite, setCopiedInvite] = useState(false);
+  const [dismissedSentAlertId, setDismissedSentAlertId] = useState<string | null>(null);
 
   const verseRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
@@ -188,6 +199,7 @@ export function BibleReader({
         existingId: editingAnnId,
       });
       setToolMode(null);
+      onTypingActivity('');
       setFeedbackToast('Anotación guardada para ambos');
     } finally {
       setActionBusy(false);
@@ -220,6 +232,7 @@ export function BibleReader({
       });
       setDebateTopic('');
       setToolMode(null);
+      onTypingActivity('');
       setFeedbackToast('Debate abierto sobre el versículo');
       onOpenDebateInSidebar(id);
     } finally {
@@ -351,19 +364,80 @@ export function BibleReader({
           )}
 
           {partner && (
-            <button
-              type="button"
-              onClick={() =>
-                onNavigate(partner.currentBookId, partner.currentChapter, partner.currentVerse)
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#9F1239]/10 text-[#9F1239] dark:text-[#FDA4AF] hover:bg-[#9F1239]/15 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <UserCheck className="w-3.5 h-3.5" />
-              Ir con {partner.displayName.split(' ')[0]}
-            </button>
+            <div className="flex items-center gap-3 shrink-0">
+              {partnerTyping && (
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9F1239] dark:text-[#FDA4AF]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#9F1239] dark:bg-[#FDA4AF] animate-ping" />
+                  {partnerTyping === 'chat'
+                    ? 'Escribiendo en el chat...'
+                    : partnerTyping === 'debate'
+                      ? 'Escribiendo en debate...'
+                      : 'Escribiendo una nota...'}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigate(partner.currentBookId, partner.currentChapter, partner.currentVerse)
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#9F1239]/10 text-[#9F1239] dark:text-[#FDA4AF] hover:bg-[#9F1239]/15 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                Ir con {partner.displayName.split(' ')[0]}
+              </button>
+            </div>
           )}
         </div>
       </div>
+
+      {/* Sent Verse Alert Live Delivery Status */}
+      {latestSentAlert && latestSentAlert.id !== dismissedSentAlertId && (
+        <div className="border-b border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] px-4 sm:px-8 py-2">
+          <div className="max-w-3xl mx-auto flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              {latestSentAlert.acknowledged ? (
+                <CheckCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              ) : (
+                <BellRing className="w-4 h-4 text-[#9F1239] dark:text-[#FDA4AF] shrink-0" />
+              )}
+              <p className="truncate text-[#1C1917] dark:text-[#EAE5DC]">
+                {latestSentAlert.acknowledged ? (
+                  <>
+                    <strong className="font-semibold">
+                      {partner?.displayName.split(' ')[0] || 'Tu pareja'}
+                    </strong>{' '}
+                    ya vio tu aviso de{' '}
+                    <span className="font-semibold tabular-nums">
+                      {latestSentAlert.bookName} {latestSentAlert.chapter}:{latestSentAlert.verse}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    Aviso de{' '}
+                    <span className="font-semibold tabular-nums">
+                      {latestSentAlert.bookName} {latestSentAlert.chapter}:{latestSentAlert.verse}
+                    </span>{' '}
+                    ·{' '}
+                    <span className="text-[#6B655E] dark:text-[#A8A095]">
+                      {isPartnerRecentlyActive
+                        ? 'Entregado en pantalla, esperando que lo abra'
+                        : 'Enviado, lo verá cuando entre'}
+                    </span>
+                  </>
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDismissedSentAlertId(latestSentAlert.id)}
+              aria-label="Ocultar estado del aviso"
+              className="p-1 rounded text-[#6B655E] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Reading Sheet */}
       <div className="flex-1 overflow-y-auto px-4 sm:px-8 lg:px-12 py-8 sm:py-10">
@@ -727,14 +801,22 @@ export function BibleReader({
                               rows={2}
                               maxLength={1500}
                               value={noteDraft}
-                              onChange={(e) => setNoteDraft(e.target.value)}
+                              onChange={(e) => {
+                                const next = e.target.value;
+                                setNoteDraft(next);
+                                onTypingActivity(next.trim() ? 'note' : '');
+                              }}
+                              onBlur={() => onTypingActivity('')}
                               placeholder="Escribe una reflexión o nota para compartir con tu pareja (opcional)..."
                               className="w-full px-3 py-2 text-sm rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/35"
                             />
                             <div className="flex justify-end gap-2">
                               <button
                                 type="button"
-                                onClick={() => setToolMode(null)}
+                                onClick={() => {
+                                  setToolMode(null);
+                                  onTypingActivity('');
+                                }}
                                 className="px-3 py-1.5 text-xs rounded-lg text-[#6B655E] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] cursor-pointer"
                               >
                                 Cancelar
@@ -760,14 +842,22 @@ export function BibleReader({
                               type="text"
                               maxLength={500}
                               value={debateTopic}
-                              onChange={(e) => setDebateTopic(e.target.value)}
+                              onChange={(e) => {
+                                const next = e.target.value;
+                                setDebateTopic(next);
+                                onTypingActivity(next.trim() ? 'debate' : '');
+                              }}
+                              onBlur={() => onTypingActivity('')}
                               placeholder="Ej. ¿Cómo aplicamos esto hoy en nuestra relación?"
                               className="w-full px-3 py-2 text-sm rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/35"
                             />
                             <div className="flex justify-end gap-2">
                               <button
                                 type="button"
-                                onClick={() => setToolMode(null)}
+                                onClick={() => {
+                                  setToolMode(null);
+                                  onTypingActivity('');
+                                }}
                                 className="px-3 py-1.5 text-xs rounded-lg text-[#6B655E] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] cursor-pointer"
                               >
                                 Cancelar

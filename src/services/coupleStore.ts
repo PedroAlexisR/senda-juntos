@@ -21,6 +21,7 @@ import type {
   MemberAccent,
   NudgeKind,
   TranslationCode,
+  TypingContext,
   UserProfile,
 } from '../types';
 
@@ -144,6 +145,9 @@ export async function createCoupleSpace(user: User, rawSpaceName: string): Promi
       bookmarkVerse: 1,
       chaptersReadCount: 0,
       isOnline: true,
+      typingState: '' as TypingContext,
+      typingUpdatedAt: serverTimestamp(),
+      lastSeenChatAt: serverTimestamp(),
       lastActiveAt: serverTimestamp(),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -221,6 +225,9 @@ export async function joinCoupleSpaceByCode(user: User, rawCode: string): Promis
       bookmarkVerse: 1,
       chaptersReadCount: 0,
       isOnline: true,
+      typingState: '' as TypingContext,
+      typingUpdatedAt: serverTimestamp(),
+      lastSeenChatAt: serverTimestamp(),
       lastActiveAt: serverTimestamp(),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -273,6 +280,39 @@ export async function sendPresenceHeartbeat(
   try {
     await updateDoc(doc(db, 'spaces', spaceId, 'members', uid), {
       isOnline,
+      lastActiveAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateTypingState(
+  spaceId: string,
+  uid: string,
+  typingState: TypingContext
+): Promise<void> {
+  const path = `spaces/${spaceId}/members/${uid}`;
+  try {
+    await updateDoc(doc(db, 'spaces', spaceId, 'members', uid), {
+      typingState,
+      typingUpdatedAt: serverTimestamp(),
+      isOnline: true,
+      lastActiveAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function markChatAsSeen(spaceId: string, uid: string): Promise<void> {
+  const path = `spaces/${spaceId}/members/${uid}`;
+  try {
+    await updateDoc(doc(db, 'spaces', spaceId, 'members', uid), {
+      lastSeenChatAt: serverTimestamp(),
+      isOnline: true,
       lastActiveAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

@@ -4,6 +4,7 @@ export type TranslationCode = 'RV1960' | 'PDT' | 'BTX3';
 export type HighlightColor = 'amber' | 'emerald' | 'sky' | 'rose';
 export type NudgeKind = '' | 'kiss' | 'hug' | 'heart' | 'pray' | 'amen';
 export type MemberAccent = 'lapis' | 'terracotta';
+export type TypingContext = '' | 'chat' | 'debate' | 'note';
 
 export interface BibleBook {
   bookId: number;
@@ -57,6 +58,9 @@ export interface SpaceMember {
   bookmarkVerse: number;
   chaptersReadCount: number;
   isOnline: boolean;
+  typingState?: TypingContext;
+  typingUpdatedAt?: Timestamp;
+  lastSeenChatAt?: Timestamp;
   lastActiveAt?: Timestamp;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;

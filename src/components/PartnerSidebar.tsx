@@ -9,6 +9,8 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
+  Check,
+  CheckCheck,
   CheckCircle2,
   Highlighter,
   MessageCircle,
@@ -32,6 +34,7 @@ import type {
   NudgeKind,
   Space,
   SpaceMember,
+  TypingContext,
 } from '../types';
 
 export type SidebarTab = 'chat' | 'debates' | 'annotations' | 'progress';
@@ -49,6 +52,10 @@ interface PartnerSidebarProps {
   debates: Debate[];
   myProgressMap: Record<number, number[]>;
   partnerProgressMap: Record<number, number[]>;
+  unreadChatCount: number;
+  partnerTyping: TypingContext;
+  onTypingActivity: (ctx: TypingContext) => void;
+  onMarkChatSeen: () => void;
   onNavigateToVerse: (bookId: number, chapter: number, verse: number) => void;
 }
 
@@ -87,6 +94,10 @@ export function PartnerSidebar({
   debates,
   myProgressMap,
   partnerProgressMap,
+  unreadChatCount,
+  partnerTyping,
+  onTypingActivity,
+  onMarkChatSeen,
   onNavigateToVerse,
 }: PartnerSidebarProps) {
   const [chatText, setChatText] = useState('');
@@ -103,8 +114,9 @@ export function PartnerSidebar({
   useEffect(() => {
     if (activeTab === 'chat') {
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      onMarkChatSeen();
     }
-  }, [messages.length, activeTab]);
+  }, [messages.length, activeTab, onMarkChatSeen]);
 
   // Subscribe to replies of currently opened debate
   useEffect(() => {
@@ -209,6 +221,7 @@ export function PartnerSidebar({
         text: trimmed,
       });
       setChatText('');
+      onTypingActivity('');
     } finally {
       setSendingChat(false);
     }
@@ -227,7 +240,10 @@ export function PartnerSidebar({
         text: note,
         nudgeKind: kind,
       });
-      if (note) setChatText('');
+      if (note) {
+        setChatText('');
+        onTypingActivity('');
+      }
     } finally {
       setSendingChat(false);
     }
@@ -246,12 +262,56 @@ export function PartnerSidebar({
         text: replyText.trim(),
       });
       setReplyText('');
+      onTypingActivity('');
     } finally {
       setSendingReply(false);
     }
   };
 
   const openDebatesCount = debates.filter((d) => d.status === 'open').length;
+  const partnerLastSeenMs = partner?.lastSeenChatAt?.toMillis?.() ?? 0;
+  const isPartnerOnlineNow = partner?.lastActiveAt
+    ? Date.now() - partner.lastActiveAt.toMillis() < 120_000 && partner.isOnline
+    : false;
+
+  const renderReceipt = (msg: ChatMessage) => {
+    if (msg.senderId !== me.uid) return null;
+    const createdMs = msg.createdAt?.toMillis?.() ?? 0;
+    if (!createdMs) {
+      return <span className="ml-1.5 text-[10px] opacity-70">Enviando...</span>;
+    }
+    if (partnerLastSeenMs >= createdMs) {
+      return (
+        <span
+          className="ml-1.5 inline-flex items-center gap-0.5 text-[10px] font-medium text-[#1E3A8A] dark:text-[#93C5FD]"
+          title={`Visto por ${partner?.displayName || 'tu pareja'}`}
+        >
+          <CheckCheck className="w-3 h-3" />
+          Visto
+        </span>
+      );
+    }
+    if (isPartnerOnlineNow) {
+      return (
+        <span
+          className="ml-1.5 inline-flex items-center gap-0.5 text-[10px] text-[#6B655E] dark:text-[#A8A095]"
+          title="Entregado en su pantalla"
+        >
+          <CheckCheck className="w-3 h-3" />
+          Entregado
+        </span>
+      );
+    }
+    return (
+      <span
+        className="ml-1.5 inline-flex items-center gap-0.5 text-[10px] text-[#6B655E] dark:text-[#A8A095]"
+        title="Enviado a la nube"
+      >
+        <Check className="w-3 h-3" />
+        Enviado
+      </span>
+    );
+  };
 
   return (
     <aside className="w-full lg:w-[390px] xl:w-[420px] shrink-0 border-t lg:border-t-0 lg:border-l border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#191613] flex flex-col min-h-0 h-full">
@@ -261,14 +321,14 @@ export function PartnerSidebar({
           <button
             type="button"
             onClick={() => onTabChange('chat')}
-            className={`py-2 px-1.5 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+            className={`relative py-2 px-1.5 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === 'chat'
                 ? 'bg-white dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC] shadow-sm'
                 : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC]'
             }`}
           >
             <MessageCircle className="w-3.5 h-3.5" />
-            Chat
+            Chat{unreadChatCount > 0 ? ` (${unreadChatCount})` : ''}
           </button>
 
           <button
@@ -352,6 +412,7 @@ export function PartnerSidebar({
                           «{msg.text}»
                         </p>
                       )}
+                      {isMine && <div className="mt-1 flex justify-center">{renderReceipt(msg)}</div>}
                     </div>
                   );
                 }
@@ -378,8 +439,11 @@ export function PartnerSidebar({
                         <p className="mt-1 font-serif text-xs text-[#1C1917] dark:text-[#EAE5DC] leading-relaxed">
                           «{msg.text}»
                         </p>
-                        <p className="mt-1.5 text-[10px] text-[#6B655E] dark:text-[#A8A095] tabular-nums">
-                          {msg.senderName} · {formatTime(msg.createdAt)}
+                        <p className="mt-1.5 text-[10px] text-[#6B655E] dark:text-[#A8A095] tabular-nums flex items-center justify-between">
+                          <span>
+                            {msg.senderName} · {formatTime(msg.createdAt)}
+                          </span>
+                          {renderReceipt(msg)}
                         </p>
                       </button>
                     </div>
@@ -400,8 +464,9 @@ export function PartnerSidebar({
                     >
                       <p>{msg.text}</p>
                     </div>
-                    <span className="mt-1 text-[10px] text-[#6B655E] dark:text-[#A8A095] tabular-nums">
+                    <span className="mt-1 text-[10px] text-[#6B655E] dark:text-[#A8A095] tabular-nums inline-flex items-center">
                       {msg.senderName.split(' ')[0]} · {formatTime(msg.createdAt)}
+                      {renderReceipt(msg)}
                     </span>
                   </div>
                 );
@@ -409,6 +474,20 @@ export function PartnerSidebar({
             )}
             <div ref={chatEndRef} />
           </div>
+
+          {/* Live Typing Indicator */}
+          {partner && partnerTyping === 'chat' && (
+            <div className="px-4 py-2 border-t border-[#E5DFD3]/60 dark:border-[#2E2924]/60 bg-[#FBF9F5]/80 dark:bg-[#141210]/80 flex items-center gap-2 text-xs text-[#9F1239] dark:text-[#FDA4AF]">
+              <span className="inline-flex items-center gap-1" aria-hidden="true">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#9F1239] dark:bg-[#FDA4AF] animate-bounce [animation-delay:-0.2s]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#9F1239] dark:bg-[#FDA4AF] animate-bounce [animation-delay:-0.1s]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#9F1239] dark:bg-[#FDA4AF] animate-bounce" />
+              </span>
+              <span className="font-medium">
+                {partner.displayName.split(' ')[0]} está escribiendo...
+              </span>
+            </div>
+          )}
 
           {/* Quick Affectionate Emoji Nudges + Composer */}
           <div className="p-3 border-t border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] space-y-2.5">
@@ -433,7 +512,12 @@ export function PartnerSidebar({
                 type="text"
                 maxLength={1000}
                 value={chatText}
-                onChange={(e) => setChatText(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setChatText(next);
+                  onTypingActivity(next.trim() ? 'chat' : '');
+                }}
+                onBlur={() => onTypingActivity('')}
                 placeholder="Escribe una nota o mensaje..."
                 className="flex-1 px-3.5 py-2 text-sm rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/35"
               />
@@ -537,26 +621,38 @@ export function PartnerSidebar({
               </div>
 
               {activeDebate.status === 'open' ? (
-                <form
-                  onSubmit={(e) => void handleSendReply(e)}
-                  className="p-3 border-t border-[#E5DFD3] dark:border-[#2E2924] flex gap-2"
-                >
-                  <input
-                    type="text"
-                    maxLength={1200}
-                    value={replyText}
-                    onChange={(e) => setReplyText(e.target.value)}
-                    placeholder="Responder al debate..."
-                    className="flex-1 px-3.5 py-2 text-sm rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/35"
-                  />
-                  <button
-                    type="submit"
-                    disabled={sendingReply || !replyText.trim()}
-                    className="px-3.5 py-2 rounded-lg bg-[#1E3A8A] text-white hover:bg-[#1E3A8A]/90 disabled:opacity-40 cursor-pointer"
+                <div className="border-t border-[#E5DFD3] dark:border-[#2E2924]">
+                  {partner && partnerTyping === 'debate' && (
+                    <div className="px-4 py-1.5 text-[11px] font-medium text-[#9F1239] dark:text-[#FDA4AF] bg-[#FBF9F5] dark:bg-[#141210] border-b border-[#E5DFD3]/60 dark:border-[#2E2924]/60">
+                      {partner.displayName.split(' ')[0]} está escribiendo en el debate...
+                    </div>
+                  )}
+                  <form
+                    onSubmit={(e) => void handleSendReply(e)}
+                    className="p-3 flex gap-2"
                   >
-                    <Send className="w-4 h-4" />
-                  </button>
-                </form>
+                    <input
+                      type="text"
+                      maxLength={1200}
+                      value={replyText}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setReplyText(next);
+                        onTypingActivity(next.trim() ? 'debate' : '');
+                      }}
+                      onBlur={() => onTypingActivity('')}
+                      placeholder="Responder al debate..."
+                      className="flex-1 px-3.5 py-2 text-sm rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/35"
+                    />
+                    <button
+                      type="submit"
+                      disabled={sendingReply || !replyText.trim()}
+                      className="px-3.5 py-2 rounded-lg bg-[#1E3A8A] text-white hover:bg-[#1E3A8A]/90 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Send className="w-4 h-4" />
+                    </button>
+                  </form>
+                </div>
               ) : (
                 <div className="p-3 border-t border-[#E5DFD3] dark:border-[#2E2924] text-center text-xs text-[#6B655E]">
                   Este debate está marcado como resuelto. Reábrelo arriba para seguir comentando.

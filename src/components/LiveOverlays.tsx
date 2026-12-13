@@ -1,4 +1,4 @@
-import { ArrowRight, BellRing, X } from 'lucide-react';
+import { ArrowRight, BellRing, Highlighter, MessageCircle, MessageSquarePlus, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { NudgeKind, VerseAlert } from '../types';
 
@@ -7,6 +7,15 @@ export interface ActiveNudge {
   senderName: string;
   nudgeKind: NudgeKind;
   text: string;
+}
+
+export interface LiveToastItem {
+  id: string;
+  kind: 'message' | 'annotation' | 'debate' | 'alert_ack';
+  title: string;
+  body: string;
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 const NUDGE_VISUALS: Record<Exclude<NudgeKind, ''>, { emoji: string; label: string }> = {
@@ -20,23 +29,28 @@ const NUDGE_VISUALS: Record<Exclude<NudgeKind, ''>, { emoji: string; label: stri
 interface LiveOverlaysProps {
   pendingAlert: VerseAlert | null;
   activeNudge: ActiveNudge | null;
+  toasts: LiveToastItem[];
   onJumpToAlert: (alert: VerseAlert) => void;
   onDismissAlert: (alert: VerseAlert) => void;
   onDismissNudge: () => void;
+  onDismissToast: (id: string) => void;
 }
 
 export function LiveOverlays({
   pendingAlert,
   activeNudge,
+  toasts,
   onJumpToAlert,
   onDismissAlert,
   onDismissNudge,
+  onDismissToast,
 }: LiveOverlaysProps) {
   const nudgeVisual =
     activeNudge && activeNudge.nudgeKind ? NUDGE_VISUALS[activeNudge.nudgeKind] : null;
 
   return (
     <>
+      {/* Urgent Verse Alert Banner */}
       <AnimatePresence>
         {pendingAlert && (
           <motion.div
@@ -100,6 +114,59 @@ export function LiveOverlays({
         )}
       </AnimatePresence>
 
+      {/* Non-intrusive Live Activity Toast Stack */}
+      <div className="fixed bottom-4 right-4 z-40 flex flex-col gap-2 max-w-xs sm:max-w-sm w-full pointer-events-none px-4 sm:px-0">
+        <AnimatePresence>
+          {toasts.map((toast) => (
+            <motion.div
+              key={toast.id}
+              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.98 }}
+              transition={{ duration: 0.18 }}
+              className="pointer-events-auto rounded-xl border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] shadow-md p-3.5 flex items-start gap-3"
+            >
+              <div className="w-7 h-7 rounded-lg bg-[#1E3A8A]/10 text-[#1E3A8A] dark:text-[#93C5FD] flex items-center justify-center shrink-0 mt-0.5">
+                {toast.kind === 'message' && <MessageCircle className="w-3.5 h-3.5" />}
+                {toast.kind === 'annotation' && <Highlighter className="w-3.5 h-3.5" />}
+                {toast.kind === 'debate' && <MessageSquarePlus className="w-3.5 h-3.5" />}
+                {toast.kind === 'alert_ack' && <BellRing className="w-3.5 h-3.5" />}
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-semibold text-[#1C1917] dark:text-[#EAE5DC]">
+                  {toast.title}
+                </p>
+                <p className="mt-0.5 text-xs text-[#6B655E] dark:text-[#A8A095] line-clamp-2">
+                  {toast.body}
+                </p>
+                {toast.actionLabel && toast.onAction && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toast.onAction?.();
+                      onDismissToast(toast.id);
+                    }}
+                    className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-[#1E3A8A] dark:text-[#93C5FD] hover:underline cursor-pointer"
+                  >
+                    {toast.actionLabel}
+                    <ArrowRight className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onDismissToast(toast.id)}
+                aria-label="Cerrar notificación"
+                className="p-1 rounded text-[#6B655E] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
+
+      {/* Affectionate Floating Nudge Animation */}
       <AnimatePresence>
         {activeNudge && nudgeVisual && (
           <div className="fixed inset-0 z-40 pointer-events-none overflow-hidden">

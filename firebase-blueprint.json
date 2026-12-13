@@ -183,6 +183,18 @@
         "isOnline": {
           "type": "boolean"
         },
+        "typingState": {
+          "type": "string",
+          "enum": ["", "chat", "debate", "note"]
+        },
+        "typingUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastSeenChatAt": {
+          "type": "string",
+          "format": "date-time"
+        },
         "lastActiveAt": {
           "type": "string",
           "format": "date-time"
