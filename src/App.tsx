@@ -743,7 +743,7 @@ function WorkspaceApp() {
   const unreadChatCount = useMemo(() => {
     const seenMs = me?.lastSeenChatAt?.toMillis?.() ?? 0;
     return messages.filter(
-      (m) => m.senderId !== uid && (m.createdAt?.toMillis?.() ?? 0) > seenMs
+      (m) => !m.isDeleted && m.senderId !== uid && (m.createdAt?.toMillis?.() ?? 0) > seenMs
     ).length;
   }, [messages, uid, me?.lastSeenChatAt]);
 
@@ -773,7 +773,7 @@ function WorkspaceApp() {
       });
 
     messages
-      .filter((m) => m.senderId !== uid)
+      .filter((m) => m.senderId !== uid && !m.isDeleted)
       .slice(-8)
       .forEach((m) => {
         const ms = m.createdAt?.toMillis?.() ?? 0;

@@ -364,7 +364,38 @@
         "refVerse": {
           "type": "integer"
         },
+        "replyToId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "replyToSender": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "replyToText": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "reactions": {
+          "type": "object"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "starredBy": {
+          "type": "array"
+        },
+        "isEdited": {
+          "type": "boolean"
+        },
+        "isDeleted": {
+          "type": "boolean"
+        },
         "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
           "type": "string",
           "format": "date-time"
         }

@@ -9,8 +9,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
-  Check,
-  CheckCheck,
   CheckCircle2,
   Highlighter,
   MessageCircle,
@@ -18,12 +16,11 @@ import {
   Send,
   TrendingUp,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { BIBLE_BOOKS, TOTAL_BIBLE_CHAPTERS } from '../data/bibleBooks';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   addDebateReply,
-  sendChatMessage,
   toggleDebateStatus,
 } from '../services/coupleStore';
 import type {
@@ -31,11 +28,11 @@ import type {
   ChatMessage,
   Debate,
   DebateReply,
-  NudgeKind,
   Space,
   SpaceMember,
   TypingContext,
 } from '../types';
+import { CoupleChat } from './CoupleChat';
 
 export type SidebarTab = 'chat' | 'debates' | 'annotations' | 'progress';
 
@@ -58,22 +55,6 @@ interface PartnerSidebarProps {
   onMarkChatSeen: () => void;
   onNavigateToVerse: (bookId: number, chapter: number, verse: number) => void;
 }
-
-const NUDGES: Array<{ kind: Exclude<NudgeKind, ''>; emoji: string; label: string }> = [
-  { kind: 'kiss', emoji: '💋', label: 'Beso' },
-  { kind: 'hug', emoji: '🫂', label: 'Abrazo' },
-  { kind: 'heart', emoji: '❤️', label: 'Te amo' },
-  { kind: 'pray', emoji: '🙏', label: 'Orando' },
-  { kind: 'amen', emoji: '✨', label: 'Amén' },
-];
-
-const NUDGE_EMOJI_MAP: Record<string, string> = {
-  kiss: '💋',
-  hug: '🫂',
-  heart: '❤️',
-  pray: '🙏',
-  amen: '✨',
-};
 
 function formatTime(ts?: { toDate?: () => Date }): string {
   if (!ts?.toDate) return '';
@@ -100,23 +81,11 @@ export function PartnerSidebar({
   onMarkChatSeen,
   onNavigateToVerse,
 }: PartnerSidebarProps) {
-  const [chatText, setChatText] = useState('');
-  const [sendingChat, setSendingChat] = useState(false);
-
   const [annFilter, setAnnFilter] = useState<'all' | 'mine' | 'partner'>('all');
 
   const [replies, setReplies] = useState<DebateReply[]>([]);
   const [replyText, setReplyText] = useState('');
   const [sendingReply, setSendingReply] = useState(false);
-
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (activeTab === 'chat') {
-      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-      onMarkChatSeen();
-    }
-  }, [messages.length, activeTab, onMarkChatSeen]);
 
   // Subscribe to replies of currently opened debate
   useEffect(() => {
@@ -207,48 +176,6 @@ export function PartnerSidebar({
     };
   }, [myProgressMap, partnerProgressMap]);
 
-  const handleSendText = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = chatText.trim();
-    if (!trimmed || sendingChat) return;
-    setSendingChat(true);
-    try {
-      await sendChatMessage({
-        spaceId: space.id,
-        senderId: me.uid,
-        senderName: me.displayName,
-        type: 'text',
-        text: trimmed,
-      });
-      setChatText('');
-      onTypingActivity('');
-    } finally {
-      setSendingChat(false);
-    }
-  };
-
-  const handleSendNudge = async (kind: Exclude<NudgeKind, ''>) => {
-    if (sendingChat) return;
-    setSendingChat(true);
-    const note = chatText.trim();
-    try {
-      await sendChatMessage({
-        spaceId: space.id,
-        senderId: me.uid,
-        senderName: me.displayName,
-        type: 'nudge',
-        text: note,
-        nudgeKind: kind,
-      });
-      if (note) {
-        setChatText('');
-        onTypingActivity('');
-      }
-    } finally {
-      setSendingChat(false);
-    }
-  };
-
   const handleSendReply = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeDebate || !replyText.trim() || sendingReply) return;
@@ -269,49 +196,6 @@ export function PartnerSidebar({
   };
 
   const openDebatesCount = debates.filter((d) => d.status === 'open').length;
-  const partnerLastSeenMs = partner?.lastSeenChatAt?.toMillis?.() ?? 0;
-  const isPartnerOnlineNow = partner?.lastActiveAt
-    ? Date.now() - partner.lastActiveAt.toMillis() < 120_000 && partner.isOnline
-    : false;
-
-  const renderReceipt = (msg: ChatMessage) => {
-    if (msg.senderId !== me.uid) return null;
-    const createdMs = msg.createdAt?.toMillis?.() ?? 0;
-    if (!createdMs) {
-      return <span className="ml-1.5 text-[10px] opacity-70">Enviando...</span>;
-    }
-    if (partnerLastSeenMs >= createdMs) {
-      return (
-        <span
-          className="ml-1.5 inline-flex items-center gap-0.5 text-[10px] font-medium text-[#1E3A8A] dark:text-[#93C5FD]"
-          title={`Visto por ${partner?.displayName || 'tu pareja'}`}
-        >
-          <CheckCheck className="w-3 h-3" />
-          Visto
-        </span>
-      );
-    }
-    if (isPartnerOnlineNow) {
-      return (
-        <span
-          className="ml-1.5 inline-flex items-center gap-0.5 text-[10px] text-[#6B655E] dark:text-[#A8A095]"
-          title="Entregado en su pantalla"
-        >
-          <CheckCheck className="w-3 h-3" />
-          Entregado
-        </span>
-      );
-    }
-    return (
-      <span
-        className="ml-1.5 inline-flex items-center gap-0.5 text-[10px] text-[#6B655E] dark:text-[#A8A095]"
-        title="Enviado a la nube"
-      >
-        <Check className="w-3 h-3" />
-        Enviado
-      </span>
-    );
-  };
 
   return (
     <aside className="w-full lg:w-[390px] xl:w-[420px] shrink-0 border-t lg:border-t-0 lg:border-l border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#191613] flex flex-col min-h-0 h-full">
@@ -374,164 +258,17 @@ export function PartnerSidebar({
 
       {/* TAB 1: CHAT & AFFECTIONATE NUDGES */}
       {activeTab === 'chat' && (
-        <div className="flex-1 flex flex-col min-h-0">
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            {messages.length === 0 ? (
-              <div className="py-12 text-center px-4">
-                <p className="font-display text-xl text-[#1C1917] dark:text-[#EAE5DC]">
-                  Su chat de lectura
-                </p>
-                <p className="mt-2 text-xs text-[#6B655E] dark:text-[#A8A095] leading-relaxed">
-                  Envía una nota rápida, comparte un versículo o mándale un beso o abrazo mientras
-                  leen juntos.
-                </p>
-              </div>
-            ) : (
-              messages.map((msg) => {
-                const isMine = msg.senderId === me.uid;
-                if (msg.type === 'nudge') {
-                  const emoji = NUDGE_EMOJI_MAP[msg.nudgeKind] || '❤️';
-                  const label =
-                    NUDGES.find((n) => n.kind === msg.nudgeKind)?.label || 'Cariño';
-                  return (
-                    <div
-                      key={msg.id}
-                      className="py-2 px-3.5 rounded-xl border border-[#9F1239]/20 bg-[#9F1239]/5 dark:bg-[#9F1239]/10 text-center"
-                    >
-                      <span className="text-xl">{emoji}</span>
-                      <p className="text-xs font-medium text-[#1C1917] dark:text-[#EAE5DC] mt-0.5">
-                        {msg.senderName} envió un <strong>{label.toLowerCase()}</strong>
-                        {msg.createdAt ? (
-                          <span className="text-[#6B655E] dark:text-[#A8A095] font-normal ml-1.5 tabular-nums">
-                            {formatTime(msg.createdAt)}
-                          </span>
-                        ) : null}
-                      </p>
-                      {msg.text && (
-                        <p className="mt-1 text-xs text-[#6B655E] dark:text-[#A8A095] italic">
-                          «{msg.text}»
-                        </p>
-                      )}
-                      {isMine && <div className="mt-1 flex justify-center">{renderReceipt(msg)}</div>}
-                    </div>
-                  );
-                }
-
-                if (msg.type === 'verse_ref') {
-                  return (
-                    <div
-                      key={msg.id}
-                      className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onNavigateToVerse(msg.refBookId, msg.refChapter, msg.refVerse)
-                        }
-                        className="max-w-[88%] text-left rounded-xl border border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] p-3 hover:border-[#1E3A8A]/40 transition-colors cursor-pointer"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#1E3A8A] dark:text-[#93C5FD]">
-                          <span className="tabular-nums">
-                            {msg.refBookName} {msg.refChapter}:{msg.refVerse}
-                          </span>
-                          <ArrowRight className="w-3 h-3" />
-                        </div>
-                        <p className="mt-1 font-serif text-xs text-[#1C1917] dark:text-[#EAE5DC] leading-relaxed">
-                          «{msg.text}»
-                        </p>
-                        <p className="mt-1.5 text-[10px] text-[#6B655E] dark:text-[#A8A095] tabular-nums flex items-center justify-between">
-                          <span>
-                            {msg.senderName} · {formatTime(msg.createdAt)}
-                          </span>
-                          {renderReceipt(msg)}
-                        </p>
-                      </button>
-                    </div>
-                  );
-                }
-
-                return (
-                  <div
-                    key={msg.id}
-                    className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
-                  >
-                    <div
-                      className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-sm leading-relaxed ${
-                        isMine
-                          ? 'bg-[#1E3A8A] text-white'
-                          : 'bg-[#F3EFE6] dark:bg-[#24201C] text-[#1C1917] dark:text-[#EAE5DC]'
-                      }`}
-                    >
-                      <p>{msg.text}</p>
-                    </div>
-                    <span className="mt-1 text-[10px] text-[#6B655E] dark:text-[#A8A095] tabular-nums inline-flex items-center">
-                      {msg.senderName.split(' ')[0]} · {formatTime(msg.createdAt)}
-                      {renderReceipt(msg)}
-                    </span>
-                  </div>
-                );
-              })
-            )}
-            <div ref={chatEndRef} />
-          </div>
-
-          {/* Live Typing Indicator */}
-          {partner && partnerTyping === 'chat' && (
-            <div className="px-4 py-2 border-t border-[#E5DFD3]/60 dark:border-[#2E2924]/60 bg-[#FBF9F5]/80 dark:bg-[#141210]/80 flex items-center gap-2 text-xs text-[#9F1239] dark:text-[#FDA4AF]">
-              <span className="inline-flex items-center gap-1" aria-hidden="true">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#9F1239] dark:bg-[#FDA4AF] animate-bounce [animation-delay:-0.2s]" />
-                <span className="w-1.5 h-1.5 rounded-full bg-[#9F1239] dark:bg-[#FDA4AF] animate-bounce [animation-delay:-0.1s]" />
-                <span className="w-1.5 h-1.5 rounded-full bg-[#9F1239] dark:bg-[#FDA4AF] animate-bounce" />
-              </span>
-              <span className="font-medium">
-                {partner.displayName.split(' ')[0]} está escribiendo...
-              </span>
-            </div>
-          )}
-
-          {/* Quick Affectionate Emoji Nudges + Composer */}
-          <div className="p-3 border-t border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] space-y-2.5">
-            <div className="flex items-center justify-between gap-1">
-              {NUDGES.map((n) => (
-                <button
-                  key={n.kind}
-                  type="button"
-                  disabled={sendingChat}
-                  onClick={() => void handleSendNudge(n.kind)}
-                  title={`Enviar ${n.label.toLowerCase()} (opcional: escribe una nota primero)`}
-                  className="flex-1 py-1.5 px-1 rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] hover:bg-[#9F1239]/10 hover:border-[#9F1239]/30 transition-colors text-xs flex items-center justify-center gap-1 cursor-pointer"
-                >
-                  <span>{n.emoji}</span>
-                  <span className="hidden sm:inline text-[11px] font-medium">{n.label}</span>
-                </button>
-              ))}
-            </div>
-
-            <form onSubmit={(e) => void handleSendText(e)} className="flex gap-2">
-              <input
-                type="text"
-                maxLength={1000}
-                value={chatText}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setChatText(next);
-                  onTypingActivity(next.trim() ? 'chat' : '');
-                }}
-                onBlur={() => onTypingActivity('')}
-                placeholder="Escribe una nota o mensaje..."
-                className="flex-1 px-3.5 py-2 text-sm rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/35"
-              />
-              <button
-                type="submit"
-                disabled={sendingChat || !chatText.trim()}
-                aria-label="Enviar mensaje"
-                className="px-3.5 py-2 rounded-lg bg-[#1E3A8A] text-white hover:bg-[#1E3A8A]/90 transition-colors disabled:opacity-40 cursor-pointer"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </form>
-          </div>
-        </div>
+        <CoupleChat
+          space={space}
+          me={me}
+          partner={partner}
+          messages={messages}
+          unreadChatCount={unreadChatCount}
+          partnerTyping={partnerTyping}
+          onTypingActivity={onTypingActivity}
+          onMarkChatSeen={onMarkChatSeen}
+          onNavigateToVerse={onNavigateToVerse}
+        />
       )}
 
       {/* TAB 2: VERSE DEBATES */}

@@ -160,11 +160,12 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'senderId', 'senderName', 'type', 'text', 'nudgeKind',
-          'refBookId', 'refBookName', 'refChapter', 'refVerse', 'createdAt'
+          'refBookId', 'refBookName', 'refChapter', 'refVerse', 'createdAt',
+          'replyToId', 'replyToSender', 'replyToText', 'reactions',
+          'pinned', 'starredBy', 'isEdited', 'isDeleted', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.senderId)
-        && data.senderId == request.auth.uid
         && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
         && data.type in ['text', 'nudge', 'verse_ref']
         && data.text is string && data.text.size() <= 1000
@@ -173,6 +174,15 @@ service cloud.firestore {
         && data.refBookName is string && data.refBookName.size() <= 40
         && data.refChapter is int && data.refChapter >= 0 && data.refChapter <= 150
         && data.refVerse is int && data.refVerse >= 0 && data.refVerse <= 200
+        && (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 128))
+        && (!('replyToSender' in data) || (data.replyToSender is string && data.replyToSender.size() <= 80))
+        && (!('replyToText' in data) || (data.replyToText is string && data.replyToText.size() <= 300))
+        && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 2))
+        && (!('pinned' in data) || data.pinned is bool)
+        && (!('starredBy' in data) || (data.starredBy is list && data.starredBy.size() <= 2))
+        && (!('isEdited' in data) || data.isEdited is bool)
+        && (!('isDeleted' in data) || data.isDeleted is bool)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp)
         && data.createdAt is timestamp;
     }
 
@@ -471,10 +481,93 @@ service cloud.firestore {
           && isValidId(messageId)
           && isValidChatMessage(incoming())
           && incoming().id == messageId
+          && incoming().senderId == request.auth.uid
           && incoming().createdAt == request.time
+          && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
+          && (!('isEdited' in incoming()) || incoming().isEdited == false)
+          && (!('isDeleted' in incoming()) || incoming().isDeleted == false)
+          && (!('pinned' in incoming()) || incoming().pinned == false)
           && spaceExists(spaceId)
           && isSpaceMember(spaceId);
-        allow update, delete: if false;
+        allow update: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming())
+          && incoming().id == existing().id
+          && incoming().senderId == existing().senderId
+          && incoming().senderName == existing().senderName
+          && incoming().type == existing().type
+          && incoming().nudgeKind == existing().nudgeKind
+          && incoming().refBookId == existing().refBookId
+          && incoming().refBookName == existing().refBookName
+          && incoming().refChapter == existing().refChapter
+          && incoming().refVerse == existing().refVerse
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId)
+          && (
+            // Action: Edit own non-deleted text message
+            (
+              existing().senderId == request.auth.uid
+              && existing().type == 'text'
+              && (!('isDeleted' in existing()) || existing().isDeleted == false)
+              && incoming().text.size() >= 1
+              && incoming().isEdited == true
+              && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'isEdited', 'updatedAt'])
+            )
+            ||
+            // Action: Soft-delete own message ("Eliminar para todos")
+            (
+              existing().senderId == request.auth.uid
+              && (!('isDeleted' in existing()) || existing().isDeleted == false)
+              && incoming().text == ''
+              && incoming().isDeleted == true
+              && (!('pinned' in incoming()) || incoming().pinned == false)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'isDeleted', 'pinned', 'updatedAt'])
+            )
+            ||
+            // Action: Toggle own emoji reaction on message
+            (
+              (!('isDeleted' in existing()) || existing().isDeleted == false)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt'])
+              && (
+                ('reactions' in existing() && incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([request.auth.uid]))
+                ||
+                (!('reactions' in existing()) && incoming().reactions.keys().hasOnly([request.auth.uid]))
+              )
+              && (
+                !(request.auth.uid in incoming().reactions)
+                || (incoming().reactions[request.auth.uid] is string && incoming().reactions[request.auth.uid].size() >= 1 && incoming().reactions[request.auth.uid].size() <= 16)
+              )
+            )
+            ||
+            // Action: Pin or unpin message in couple chat
+            (
+              (!('isDeleted' in existing()) || existing().isDeleted == false)
+              && incoming().pinned is bool
+              && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt'])
+            )
+            ||
+            // Action: Star or unstar message for current user only
+            (
+              (!('isDeleted' in existing()) || existing().isDeleted == false)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['starredBy', 'updatedAt'])
+              && (
+                (!('starredBy' in existing()) && incoming().starredBy == [request.auth.uid])
+                ||
+                (
+                  'starredBy' in existing()
+                  && (
+                    (incoming().starredBy.hasAll(existing().starredBy) && incoming().starredBy.hasOnly(existing().starredBy.concat([request.auth.uid])))
+                    ||
+                    (existing().starredBy.hasAll(incoming().starredBy) && existing().starredBy.hasOnly(incoming().starredBy.concat([request.auth.uid])))
+                  )
+                )
+              )
+            )
+          );
+        allow delete: if false;
       }
 
       // Verse Debates

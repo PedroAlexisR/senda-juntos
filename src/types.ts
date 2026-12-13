@@ -98,7 +98,16 @@ export interface ChatMessage {
   refBookName: string;
   refChapter: number;
   refVerse: number;
+  replyToId?: string;
+  replyToSender?: string;
+  replyToText?: string;
+  reactions?: Record<string, string>;
+  pinned?: boolean;
+  starredBy?: string[];
+  isEdited?: boolean;
+  isDeleted?: boolean;
   createdAt?: Timestamp;
+  updatedAt?: Timestamp;
 }
 
 export interface Debate {

@@ -1,7 +1,10 @@
 import type { User } from 'firebase/auth';
 import {
+  arrayRemove,
+  arrayUnion,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -460,6 +463,7 @@ export async function sendChatMessage(params: {
   refBookId?: number;
   refChapter?: number;
   refVerse?: number;
+  replyTo?: { id: string; senderName: string; text: string } | null;
 }): Promise<void> {
   const msgId = makeId('msg');
   const path = `spaces/${params.spaceId}/messages/${msgId}`;
@@ -477,10 +481,119 @@ export async function sendChatMessage(params: {
       refBookName: refBook ? clampStr(refBook.name, 40, '') : '',
       refChapter: params.refChapter ?? 0,
       refVerse: params.refVerse ?? 0,
+      replyToId: clampStr(params.replyTo?.id, 128, ''),
+      replyToSender: clampStr(params.replyTo?.senderName, 80, ''),
+      replyToText: clampStr(params.replyTo?.text, 300, ''),
+      reactions: {},
+      pinned: false,
+      starredBy: [],
+      isEdited: false,
+      isDeleted: false,
       createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function editChatMessage(
+  spaceId: string,
+  messageId: string,
+  nextText: string
+): Promise<void> {
+  const clean = clampStr(nextText, 1000, '');
+  if (!clean) return;
+  const path = `spaces/${spaceId}/messages/${messageId}`;
+  try {
+    await updateDoc(doc(db, 'spaces', spaceId, 'messages', messageId), {
+      text: clean,
+      isEdited: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteChatMessage(spaceId: string, messageId: string): Promise<void> {
+  const path = `spaces/${spaceId}/messages/${messageId}`;
+  try {
+    await updateDoc(doc(db, 'spaces', spaceId, 'messages', messageId), {
+      text: '',
+      isDeleted: true,
+      pinned: false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleMessageReaction(
+  spaceId: string,
+  messageId: string,
+  uid: string,
+  currentEmoji: string | undefined,
+  nextEmoji: string
+): Promise<void> {
+  const path = `spaces/${spaceId}/messages/${messageId}`;
+  const cleanEmoji = clampStr(nextEmoji, 16, '');
+  if (!cleanEmoji) return;
+  try {
+    await updateDoc(doc(db, 'spaces', spaceId, 'messages', messageId), {
+      [`reactions.${uid}`]: currentEmoji === cleanEmoji ? deleteField() : cleanEmoji,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleMessagePin(
+  spaceId: string,
+  messageId: string,
+  pinned: boolean,
+  previousPinnedId?: string | null
+): Promise<void> {
+  const path = `spaces/${spaceId}/messages/${messageId}`;
+  try {
+    if (pinned && previousPinnedId && previousPinnedId !== messageId) {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'spaces', spaceId, 'messages', previousPinnedId), {
+        pinned: false,
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'spaces', spaceId, 'messages', messageId), {
+        pinned: true,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      return;
+    }
+    await updateDoc(doc(db, 'spaces', spaceId, 'messages', messageId), {
+      pinned,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleMessageStar(
+  spaceId: string,
+  messageId: string,
+  uid: string,
+  currentlyStarred: boolean
+): Promise<void> {
+  const path = `spaces/${spaceId}/messages/${messageId}`;
+  try {
+    await updateDoc(doc(db, 'spaces', spaceId, 'messages', messageId), {
+      starredBy: currentlyStarred ? arrayRemove(uid) : arrayUnion(uid),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
