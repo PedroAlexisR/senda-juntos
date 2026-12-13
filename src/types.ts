@@ -1,6 +1,18 @@
 import type { Timestamp } from 'firebase/firestore';
 
-export type TranslationCode = 'RV1960' | 'PDT' | 'BTX3';
+export type TranslationCode = 'RV1960' | 'LBLA';
+
+export interface BibleTranslationOption {
+  code: TranslationCode;
+  shortLabel: string;
+  name: string;
+}
+
+export const BIBLE_TRANSLATIONS: BibleTranslationOption[] = [
+  { code: 'RV1960', shortLabel: 'RV60', name: 'Reina Valera 1960 (RV60)' },
+  { code: 'LBLA', shortLabel: 'LBLA', name: 'La Biblia de las Américas (LBLA)' },
+];
+
 export type HighlightColor = 'amber' | 'emerald' | 'sky' | 'rose';
 export type NudgeKind = '' | 'kiss' | 'hug' | 'heart' | 'pray' | 'amen';
 export type MemberAccent = 'lapis' | 'terracotta';

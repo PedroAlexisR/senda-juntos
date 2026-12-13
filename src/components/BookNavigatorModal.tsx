@@ -1,8 +1,8 @@
 import { ArrowRight, BookOpen, Check, Search, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { BIBLE_BOOKS } from '../data/bibleBooks';
 import { searchBibleVerses, type BibleSearchHit } from '../services/bibleApi';
-import type { BibleBook, TranslationCode } from '../types';
+import { BIBLE_TRANSLATIONS, type BibleBook, type TranslationCode } from '../types';
 
 interface BookNavigatorModalProps {
   isOpen: boolean;
@@ -33,6 +33,13 @@ export function BookNavigatorModal({
   const [selectedBook, setSelectedBook] = useState<BibleBook>(
     () => BIBLE_BOOKS.find((b) => b.bookId === currentBookId) ?? BIBLE_BOOKS[0]
   );
+
+  useEffect(() => {
+    if (isOpen) {
+      const found = BIBLE_BOOKS.find((b) => b.bookId === currentBookId);
+      if (found) setSelectedBook(found);
+    }
+  }, [isOpen, currentBookId]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<BibleSearchHit[]>([]);
@@ -276,7 +283,8 @@ export function BookNavigatorModal({
               {searchResults.length === 0 && !searching ? (
                 <div className="py-12 text-center text-sm text-[#6B655E] dark:text-[#A8A095]">
                   <BookOpen className="w-6 h-6 mx-auto mb-2 opacity-60" />
-                  Escribe una palabra clave para encontrar versículos en {translation}.
+                  Escribe una palabra clave para encontrar versículos en{' '}
+                  {BIBLE_TRANSLATIONS.find((t) => t.code === translation)?.shortLabel ?? translation}.
                 </div>
               ) : (
                 searchResults.map((hit, idx) => (

@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  type CSSProperties,
   Fragment,
   useCallback,
   useEffect,
@@ -26,6 +27,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   deleteChatMessage,
   editChatMessage,
@@ -35,6 +37,7 @@ import {
   toggleMessageStar,
 } from '../services/coupleStore';
 import type { ChatMessage, NudgeKind, Space, SpaceMember, TypingContext } from '../types';
+import { getViewportClampedPopoverStyle } from '../utils/popoverPosition';
 
 interface CoupleChatProps {
   space: Space;
@@ -187,8 +190,13 @@ export function CoupleChat({
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const menuTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const emojiTriggerRef = useRef<HTMLButtonElement | null>(null);
   const isNearBottomRef = useRef(true);
   const highlightTimerRef = useRef<number | null>(null);
+
+  const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
+  const [emojiPickerStyle, setEmojiPickerStyle] = useState<CSSProperties>({});
 
   const partnerLastSeenMs = partner?.lastSeenChatAt?.toMillis?.() ?? 0;
   const isPartnerOnlineNow = partner?.lastActiveAt
@@ -232,19 +240,66 @@ export function CoupleChat({
     }
   }, [messages.length, onMarkChatSeen, filterMode]);
 
-  // Close menus when clicking outside
+  const activeMenuMessage = useMemo(
+    () => (activeMenuId ? messages.find((m) => m.id === activeMenuId) ?? null : null),
+    [activeMenuId, messages]
+  );
+
+  const updatePopoverPositions = useCallback(() => {
+    if (activeMenuId && activeMenuMessage) {
+      const triggerEl = menuTriggerRefs.current[activeMenuId] ?? null;
+      setMenuStyle(
+        getViewportClampedPopoverStyle(triggerEl, {
+          preferredWidth: 228,
+          preferredMaxHeight: 360,
+          align: activeMenuMessage.senderId === me.uid ? 'right' : 'left',
+          offset: 6,
+          margin: 12,
+        })
+      );
+    }
+    if (emojiPickerOpen) {
+      setEmojiPickerStyle(
+        getViewportClampedPopoverStyle(emojiTriggerRef.current, {
+          preferredWidth: 236,
+          preferredMaxHeight: 220,
+          align: 'left',
+          offset: 8,
+          margin: 12,
+        })
+      );
+    }
+  }, [activeMenuId, activeMenuMessage, emojiPickerOpen, me.uid]);
+
   useEffect(() => {
     if (!activeMenuId && !emojiPickerOpen) return;
-    const handleDocClick = (e: MouseEvent) => {
+    updatePopoverPositions();
+
+    const handleDocPointer = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-chat-popover="true"]')) return;
       setActiveMenuId(null);
       setConfirmDeleteId(null);
       setEmojiPickerOpen(false);
     };
-    document.addEventListener('mousedown', handleDocClick);
-    return () => document.removeEventListener('mousedown', handleDocClick);
-  }, [activeMenuId, emojiPickerOpen]);
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActiveMenuId(null);
+        setConfirmDeleteId(null);
+        setEmojiPickerOpen(false);
+      }
+    };
+
+    window.addEventListener('resize', updatePopoverPositions);
+    document.addEventListener('pointerdown', handleDocPointer);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('resize', updatePopoverPositions);
+      document.removeEventListener('pointerdown', handleDocPointer);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [activeMenuId, emojiPickerOpen, updatePopoverPositions]);
 
   // Auto-resize composer textarea
   useEffect(() => {
@@ -261,7 +316,11 @@ export function CoupleChat({
     const near = distanceFromBottom < 120;
     isNearBottomRef.current = near;
     setShowScrollBottom(!near && el.scrollHeight > el.clientHeight + 80);
-  }, []);
+    if (activeMenuId) {
+      setActiveMenuId(null);
+      setConfirmDeleteId(null);
+    }
+  }, [activeMenuId]);
 
   const jumpToMessage = useCallback(
     (msgId: string) => {
@@ -504,11 +563,9 @@ export function CoupleChat({
     );
   };
 
-  const renderActionTriggerAndMenu = (msg: ChatMessage, isMine: boolean) => {
+  const renderActionTrigger = (msg: ChatMessage) => {
     if (msg.isDeleted) return null;
     const isOpen = activeMenuId === msg.id;
-    const isStarred = (msg.starredBy ?? []).includes(me.uid);
-    const myReaction = msg.reactions?.[me.uid];
 
     return (
       <div
@@ -516,157 +573,172 @@ export function CoupleChat({
         className={`relative shrink-0 flex items-center gap-0.5 ${
           isOpen
             ? 'opacity-100'
-            : 'opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100'
+            : 'opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100'
         } transition-opacity`}
       >
         <button
+          ref={(el) => {
+            menuTriggerRefs.current[msg.id] = el;
+          }}
           type="button"
           onClick={() => {
             setConfirmDeleteId(null);
+            setEmojiPickerOpen(false);
             setActiveMenuId(isOpen ? null : msg.id);
           }}
           aria-label="Opciones del mensaje"
+          aria-expanded={isOpen}
           title="Responder, reaccionar o más opciones"
           className="p-1.5 rounded-lg text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#24201C] cursor-pointer"
         >
           <SmilePlus className="w-3.5 h-3.5" />
         </button>
+      </div>
+    );
+  };
 
-        {isOpen && (
-          <div
-            data-chat-popover="true"
-            className={`absolute top-8 z-30 w-52 rounded-xl border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] shadow-xl p-1.5 ${
-              isMine ? 'right-0' : 'left-0'
-            }`}
+  const renderActiveMessageMenuPortal = () => {
+    if (!activeMenuMessage || activeMenuMessage.isDeleted || typeof document === 'undefined') {
+      return null;
+    }
+    const msg = activeMenuMessage;
+    const isMine = msg.senderId === me.uid;
+    const isStarred = (msg.starredBy ?? []).includes(me.uid);
+    const myReaction = msg.reactions?.[me.uid];
+
+    return createPortal(
+      <div
+        data-chat-popover="true"
+        style={menuStyle}
+        className="z-[70] rounded-xl border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] shadow-xl p-1.5 overflow-y-auto"
+      >
+        {/* Quick Emoji Reactions Row */}
+        <div className="flex items-center justify-between px-1 py-1 border-b border-[#E5DFD3]/70 dark:border-[#2E2924]/70 mb-1">
+          {QUICK_REACTIONS.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              onClick={() => {
+                void toggleMessageReaction(space.id, msg.id, me.uid, myReaction, emoji);
+                setActiveMenuId(null);
+              }}
+              className={`w-7 h-7 rounded-lg flex items-center justify-center text-base hover:scale-110 transition-transform cursor-pointer ${
+                myReaction === emoji
+                  ? 'bg-[#1E3A8A]/15 dark:bg-[#93C5FD]/20'
+                  : 'hover:bg-[#F3EFE6] dark:hover:bg-[#2A2520]'
+              }`}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => handleStartReply(msg)}
+          className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#2A2520] flex items-center gap-2 cursor-pointer"
+        >
+          <Reply className="w-3.5 h-3.5 text-[#6B655E]" />
+          Responder
+        </button>
+
+        {(msg.text || msg.type === 'verse_ref') && (
+          <button
+            type="button"
+            onClick={() => void handleCopy(msg)}
+            className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#2A2520] flex items-center gap-2 cursor-pointer"
           >
-            {/* Quick Emoji Reactions Row */}
-            <div className="flex items-center justify-between px-1 py-1 border-b border-[#E5DFD3]/70 dark:border-[#2E2924]/70 mb-1">
-              {QUICK_REACTIONS.map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={() => {
-                    void toggleMessageReaction(space.id, msg.id, me.uid, myReaction, emoji);
-                    setActiveMenuId(null);
-                  }}
-                  className={`w-7 h-7 rounded-lg flex items-center justify-center text-base hover:scale-110 transition-transform cursor-pointer ${
-                    myReaction === emoji
-                      ? 'bg-[#1E3A8A]/15 dark:bg-[#93C5FD]/20'
-                      : 'hover:bg-[#F3EFE6] dark:hover:bg-[#2A2520]'
-                  }`}
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
+            <Copy className="w-3.5 h-3.5 text-[#6B655E]" />
+            {copiedId === msg.id ? 'Copiado' : 'Copiar texto'}
+          </button>
+        )}
 
-            <button
-              type="button"
-              onClick={() => handleStartReply(msg)}
-              className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#2A2520] flex items-center gap-2 cursor-pointer"
-            >
-              <Reply className="w-3.5 h-3.5 text-[#6B655E]" />
-              Responder
-            </button>
+        <button
+          type="button"
+          onClick={() => {
+            void toggleMessageStar(space.id, msg.id, me.uid, isStarred);
+            setActiveMenuId(null);
+          }}
+          className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#2A2520] flex items-center gap-2 cursor-pointer"
+        >
+          <Star
+            className={`w-3.5 h-3.5 ${
+              isStarred ? 'fill-amber-400 text-amber-500' : 'text-[#6B655E]'
+            }`}
+          />
+          {isStarred ? 'Quitar destacado' : 'Destacar mensaje'}
+        </button>
 
-            {(msg.text || msg.type === 'verse_ref') && (
-              <button
-                type="button"
-                onClick={() => void handleCopy(msg)}
-                className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#2A2520] flex items-center gap-2 cursor-pointer"
-              >
-                <Copy className="w-3.5 h-3.5 text-[#6B655E]" />
-                {copiedId === msg.id ? 'Copiado' : 'Copiar texto'}
-              </button>
-            )}
+        <button
+          type="button"
+          onClick={() => {
+            void toggleMessagePin(
+              space.id,
+              msg.id,
+              !msg.pinned,
+              pinnedMessage?.id ?? null
+            );
+            setActiveMenuId(null);
+          }}
+          className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#2A2520] flex items-center gap-2 cursor-pointer"
+        >
+          {msg.pinned ? (
+            <>
+              <PinOff className="w-3.5 h-3.5 text-[#6B655E]" />
+              Desfijar del chat
+            </>
+          ) : (
+            <>
+              <Pin className="w-3.5 h-3.5 text-[#6B655E]" />
+              Fijar en el chat
+            </>
+          )}
+        </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                void toggleMessageStar(space.id, msg.id, me.uid, isStarred);
-                setActiveMenuId(null);
-              }}
-              className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#2A2520] flex items-center gap-2 cursor-pointer"
-            >
-              <Star
-                className={`w-3.5 h-3.5 ${
-                  isStarred ? 'fill-amber-400 text-amber-500' : 'text-[#6B655E]'
-                }`}
-              />
-              {isStarred ? 'Quitar destacado' : 'Destacar mensaje'}
-            </button>
+        {isMine && msg.type === 'text' && (
+          <button
+            type="button"
+            onClick={() => {
+              setEditingId(msg.id);
+              setEditingText(msg.text);
+              setActiveMenuId(null);
+            }}
+            className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#2A2520] flex items-center gap-2 cursor-pointer"
+          >
+            <Pencil className="w-3.5 h-3.5 text-[#6B655E]" />
+            Editar mensaje
+          </button>
+        )}
 
-            <button
-              type="button"
-              onClick={() => {
-                void toggleMessagePin(
-                  space.id,
-                  msg.id,
-                  !msg.pinned,
-                  pinnedMessage?.id ?? null
-                );
-                setActiveMenuId(null);
-              }}
-              className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#2A2520] flex items-center gap-2 cursor-pointer"
-            >
-              {msg.pinned ? (
-                <>
-                  <PinOff className="w-3.5 h-3.5 text-[#6B655E]" />
-                  Desfijar del chat
-                </>
-              ) : (
-                <>
-                  <Pin className="w-3.5 h-3.5 text-[#6B655E]" />
-                  Fijar en el chat
-                </>
-              )}
-            </button>
-
-            {isMine && msg.type === 'text' && (
+        {isMine && (
+          <>
+            {confirmDeleteId === msg.id ? (
               <button
                 type="button"
                 onClick={() => {
-                  setEditingId(msg.id);
-                  setEditingText(msg.text);
+                  void deleteChatMessage(space.id, msg.id);
+                  setConfirmDeleteId(null);
                   setActiveMenuId(null);
                 }}
-                className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#2A2520] flex items-center gap-2 cursor-pointer"
+                className="w-full mt-0.5 px-2.5 py-1.5 rounded-lg text-left text-xs font-semibold bg-[#9F1239] text-white hover:bg-[#9F1239]/90 flex items-center gap-2 cursor-pointer"
               >
-                <Pencil className="w-3.5 h-3.5 text-[#6B655E]" />
-                Editar mensaje
+                <Trash2 className="w-3.5 h-3.5" />
+                Confirmar eliminar
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteId(msg.id)}
+                className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#9F1239] dark:text-[#FDA4AF] hover:bg-[#9F1239]/10 flex items-center gap-2 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Eliminar para todos
               </button>
             )}
-
-            {isMine && (
-              <>
-                {confirmDeleteId === msg.id ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void deleteChatMessage(space.id, msg.id);
-                      setConfirmDeleteId(null);
-                      setActiveMenuId(null);
-                    }}
-                    className="w-full mt-0.5 px-2.5 py-1.5 rounded-lg text-left text-xs font-semibold bg-[#9F1239] text-white hover:bg-[#9F1239]/90 flex items-center gap-2 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Confirmar eliminar
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteId(msg.id)}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#9F1239] dark:text-[#FDA4AF] hover:bg-[#9F1239]/10 flex items-center gap-2 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Eliminar para todos
-                  </button>
-                )}
-              </>
-            )}
-          </div>
+          </>
         )}
-      </div>
+      </div>,
+      document.body
     );
   };
 
@@ -918,7 +990,7 @@ export function CoupleChat({
                       </div>
                       {renderReactionsRow(msg, false)}
                     </div>
-                    {renderActionTriggerAndMenu(msg, isMine)}
+                    {renderActionTrigger(msg)}
                   </div>
                 ) : msg.type === 'verse_ref' ? (
                   /* VERSE REFERENCE MESSAGE */
@@ -957,7 +1029,7 @@ export function CoupleChat({
                           {renderReceipt(msg)}
                         </p>
                       </button>
-                      {renderActionTriggerAndMenu(msg, isMine)}
+                      {renderActionTrigger(msg)}
                     </div>
                     {renderReactionsRow(msg, isMine)}
                   </div>
@@ -1041,7 +1113,7 @@ export function CoupleChat({
                         )}
                       </div>
 
-                      {editingId !== msg.id && renderActionTriggerAndMenu(msg, isMine)}
+                      {editingId !== msg.id && renderActionTrigger(msg)}
                     </div>
 
                     {renderReactionsRow(msg, isMine)}
@@ -1135,33 +1207,44 @@ export function CoupleChat({
           ))}
         </div>
 
-        {/* Emoji Picker Popover */}
-        {emojiPickerOpen && (
-          <div
-            data-chat-popover="true"
-            className="absolute bottom-16 left-3 z-30 p-2 rounded-xl border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] shadow-xl grid grid-cols-6 gap-1"
-          >
-            {COMPOSER_EMOJIS.map((emoji) => (
-              <button
-                key={emoji}
-                type="button"
-                onClick={() => handleInsertEmoji(emoji)}
-                className="w-8 h-8 rounded-lg text-lg flex items-center justify-center hover:bg-[#F3EFE6] dark:hover:bg-[#2A2520] cursor-pointer"
-              >
-                {emoji}
-              </button>
-            ))}
-          </div>
-        )}
+        {/* Emoji Picker Portal */}
+        {emojiPickerOpen &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              data-chat-popover="true"
+              style={emojiPickerStyle}
+              className="z-[70] p-2 rounded-xl border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] shadow-xl grid grid-cols-6 gap-1 overflow-y-auto"
+            >
+              {COMPOSER_EMOJIS.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => handleInsertEmoji(emoji)}
+                  className="w-8 h-8 rounded-lg text-lg flex items-center justify-center hover:bg-[#F3EFE6] dark:hover:bg-[#2A2520] cursor-pointer"
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>,
+            document.body
+          )}
+
+        {renderActiveMessageMenuPortal()}
 
         {/* Auto-expanding Textarea + Emoji Toggle + Send */}
         <form onSubmit={(e) => void handleSendText(e)} className="flex items-end gap-2">
           <div className="flex-1 flex items-end gap-1 rounded-xl border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] px-2 py-1.5 focus-within:ring-2 focus-within:ring-[#1E3A8A]/35">
             <button
+              ref={emojiTriggerRef}
               type="button"
               data-chat-popover="true"
-              onClick={() => setEmojiPickerOpen((prev) => !prev)}
+              onClick={() => {
+                setActiveMenuId(null);
+                setEmojiPickerOpen((prev) => !prev);
+              }}
               aria-label="Insertar emoji"
+              aria-expanded={emojiPickerOpen}
               title="Insertar emoji"
               className={`p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 ${
                 emojiPickerOpen

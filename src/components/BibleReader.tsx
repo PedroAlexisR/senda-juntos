@@ -1,9 +1,10 @@
 import {
   BellRing,
   Bookmark,
-  BookOpenCheck,
+  BookOpen,
   Check,
   CheckCheck,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -24,18 +25,17 @@ import {
   sendChatMessage,
   sendVerseAlert,
   updateBookmark,
-  updateMemberPreferences,
 } from '../services/coupleStore';
-import type {
-  Annotation,
-  BibleVerse,
-  Debate,
-  HighlightColor,
-  Space,
-  SpaceMember,
-  TranslationCode,
-  TypingContext,
-  VerseAlert,
+import {
+  BIBLE_TRANSLATIONS,
+  type Annotation,
+  type BibleVerse,
+  type Debate,
+  type HighlightColor,
+  type Space,
+  type SpaceMember,
+  type TypingContext,
+  type VerseAlert,
 } from '../types';
 
 interface BibleReaderProps {
@@ -49,6 +49,8 @@ interface BibleReaderProps {
   loadingVerses: boolean;
   versesError: string;
   isChapterRead: boolean;
+  fontScale: 'sm' | 'md' | 'lg';
+  onFontScaleChange: (scale: 'sm' | 'md' | 'lg') => void;
   annotations: Annotation[];
   debates: Debate[];
   latestSentAlert: VerseAlert | null;
@@ -57,6 +59,7 @@ interface BibleReaderProps {
   onNavigate: (bookId: number, chapter: number, verse?: number) => void;
   onVerseFocus: (verse: number) => void;
   onToggleChapterRead: () => void;
+  onOpenBookNavigator: () => void;
   onOpenDebateInSidebar: (debateId: string) => void;
   onOpenChatSidebar: () => void;
 }
@@ -88,6 +91,8 @@ export function BibleReader({
   loadingVerses,
   versesError,
   isChapterRead,
+  fontScale,
+  onFontScaleChange,
   annotations,
   debates,
   latestSentAlert,
@@ -96,11 +101,13 @@ export function BibleReader({
   onNavigate,
   onVerseFocus,
   onToggleChapterRead,
+  onOpenBookNavigator,
   onOpenDebateInSidebar,
   onOpenChatSidebar,
 }: BibleReaderProps) {
   const book = getBookById(bookId);
-  const [fontScale, setFontScale] = useState<'sm' | 'md' | 'lg'>('md');
+  const activeTranslationShort =
+    BIBLE_TRANSLATIONS.find((t) => t.code === me.translation)?.shortLabel ?? 'RV60';
   const [selectedVerse, setSelectedVerse] = useState<number | null>(focusVerse);
   const [toolMode, setToolMode] = useState<VerseToolMode>(null);
 
@@ -288,7 +295,7 @@ export function BibleReader({
         : 'text-[18px] leading-[1.8]';
 
   return (
-    <div className="flex-1 min-w-0 flex flex-col">
+    <div className="flex-1 min-w-0 flex flex-col min-h-0">
       {/* Partner Live Presence & Bookmark Strip */}
       <div className="border-b border-[#E5DFD3] dark:border-[#2E2924] bg-[#F3EFE6]/60 dark:bg-[#1B1815] px-4 sm:px-8 py-3">
         <div className="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-3">
@@ -440,40 +447,42 @@ export function BibleReader({
       )}
 
       {/* Main Reading Sheet */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-8 lg:px-12 py-8 sm:py-10">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-8 lg:px-12 py-6 sm:py-8">
         <article className="max-w-2xl mx-auto">
           {/* Chapter Editorial Header */}
           <header className="pb-6 border-b border-[#E5DFD3] dark:border-[#2E2924]">
-            <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs uppercase tracking-[0.16em] text-[#6B655E] dark:text-[#A8A095]">
                 <span>{book.testament === 'AT' ? 'Antiguo Testamento' : 'Nuevo Testamento'}</span>
                 <span aria-hidden="true" className="mx-2">
                   ·
                 </span>
                 <span>{book.category}</span>
+                <span aria-hidden="true" className="mx-2">
+                  ·
+                </span>
+                <span>{activeTranslationShort}</span>
               </div>
 
               <div className="flex items-center gap-2">
-                <select
-                  aria-label="Versión de la Biblia"
-                  value={me.translation}
-                  onChange={(e) =>
-                    void updateMemberPreferences(space.id, me.uid, {
-                      translation: e.target.value as TranslationCode,
-                    })
-                  }
-                  className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] text-[#1C1917] dark:text-[#EAE5DC] cursor-pointer"
+                <button
+                  type="button"
+                  onClick={onOpenBookNavigator}
+                  aria-label="Elegir libro, capítulo o buscar en la Biblia"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-[#1E3A8A] text-white hover:bg-[#1E3A8A]/90 transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
                 >
-                  <option value="RV1960">Reina-Valera 1960</option>
-                  <option value="PDT">Palabra de Dios para Todos</option>
-                  <option value="BTX3">Biblia Textual</option>
-                </select>
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>
+                    {book.shortName} {chapter}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-80" />
+                </button>
 
                 <div className="flex items-center border border-[#E5DFD3] dark:border-[#2E2924] rounded-lg overflow-hidden bg-white dark:bg-[#1E1B18]">
                   <button
                     type="button"
                     onClick={() =>
-                      setFontScale((prev) => (prev === 'lg' ? 'md' : 'sm'))
+                      onFontScaleChange(fontScale === 'lg' ? 'md' : 'sm')
                     }
                     className="px-2.5 py-1.5 text-xs font-medium hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] cursor-pointer"
                     title="Reducir letra"
@@ -483,7 +492,7 @@ export function BibleReader({
                   <button
                     type="button"
                     onClick={() =>
-                      setFontScale((prev) => (prev === 'sm' ? 'md' : 'lg'))
+                      onFontScaleChange(fontScale === 'sm' ? 'md' : 'lg')
                     }
                     className="px-2.5 py-1.5 text-xs font-medium border-l border-[#E5DFD3] dark:border-[#2E2924] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] cursor-pointer"
                     title="Aumentar letra"
@@ -499,33 +508,18 @@ export function BibleReader({
                 {book.name} <span className="tabular-nums font-normal">{chapter}</span>
               </h1>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onNavigate(me.bookmarkBookId, me.bookmarkChapter, me.bookmarkVerse)
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] transition-colors whitespace-nowrap cursor-pointer"
-                  title="Volver a donde guardaste tu marcador"
-                >
-                  <Bookmark className="w-3.5 h-3.5 text-[#1E3A8A] dark:text-[#93C5FD]" />
-                  Mi marcador ({getBookById(me.bookmarkBookId).shortName} {me.bookmarkChapter}:
-                  {me.bookmarkVerse})
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onToggleChapterRead}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                    isChapterRead
-                      ? 'bg-emerald-700 text-white hover:bg-emerald-800'
-                      : 'bg-[#1E3A8A] text-white hover:bg-[#1E3A8A]/90'
-                  }`}
-                >
-                  <BookOpenCheck className="w-3.5 h-3.5" />
-                  {isChapterRead ? 'Capítulo leído' : 'Marcar leído'}
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigate(me.bookmarkBookId, me.bookmarkChapter, me.bookmarkVerse)
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] transition-colors whitespace-nowrap cursor-pointer"
+                title="Volver a donde guardaste tu marcador"
+              >
+                <Bookmark className="w-3.5 h-3.5 text-[#1E3A8A] dark:text-[#93C5FD]" />
+                Mi marcador ({getBookById(me.bookmarkBookId).shortName} {me.bookmarkChapter}:
+                {me.bookmarkVerse})
+              </button>
             </div>
 
             {partnerIsInThisChapter && (
@@ -880,20 +874,20 @@ export function BibleReader({
                               Enviar aviso rápido a {partner?.displayName || 'tu pareja'} para que
                               venga a ver este versículo
                             </p>
-                            <div className="flex gap-2">
+                            <div className="flex flex-wrap sm:flex-nowrap gap-2">
                               <input
                                 type="text"
                                 maxLength={300}
                                 value={alertNote}
                                 onChange={(e) => setAlertNote(e.target.value)}
                                 placeholder="Nota breve (ej. ¡Lee esto ya amor!)"
-                                className="flex-1 px-3 py-2 text-sm rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] focus:outline-none focus:ring-2 focus:ring-[#9F1239]/35"
+                                className="flex-1 min-w-0 px-3 py-2 text-sm rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] focus:outline-none focus:ring-2 focus:ring-[#9F1239]/35"
                               />
                               <button
                                 type="button"
                                 disabled={actionBusy}
                                 onClick={() => void handleSendAlert(v)}
-                                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-[#9F1239] text-white hover:bg-[#9F1239]/90 cursor-pointer disabled:opacity-60"
+                                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-[#9F1239] text-white hover:bg-[#9F1239]/90 cursor-pointer disabled:opacity-60 shrink-0"
                               >
                                 <Send className="w-3.5 h-3.5" />
                                 Avisar ahora
@@ -909,37 +903,49 @@ export function BibleReader({
             )}
           </div>
 
-          {/* Chapter Bottom Pagination */}
-          <footer className="mt-12 pt-6 border-t border-[#E5DFD3] dark:border-[#2E2924] flex items-center justify-between gap-4">
-            <button
-              type="button"
-              onClick={handlePrevChapter}
-              disabled={bookId === 1 && chapter === 1}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] disabled:opacity-40 transition-colors cursor-pointer"
-            >
-              <ChevronLeft className="w-4 h-4" />
-              Capítulo anterior
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleChapterRead}
-              className="text-xs font-medium text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC] underline cursor-pointer"
-            >
-              {isChapterRead ? 'Desmarcar como leído' : 'Finalizar y marcar leído'}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleNextChapter}
-              disabled={bookId === 66 && chapter === 22}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] disabled:opacity-40 transition-colors cursor-pointer"
-            >
-              Siguiente capítulo
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </footer>
         </article>
+      </div>
+
+      {/* Fixed Bottom Chapter Navigation & Read Toggle Bar */}
+      <div className="shrink-0 border-t border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5]/95 dark:bg-[#141210]/95 backdrop-blur-md px-4 sm:px-8 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+        <div className="max-w-2xl mx-auto flex items-center justify-between gap-4">
+          <button
+            type="button"
+            onClick={handlePrevChapter}
+            disabled={bookId === 1 && chapter === 1}
+            aria-label="Capítulo anterior"
+            title="Capítulo anterior"
+            className="inline-flex items-center justify-center w-12 h-10 rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] disabled:opacity-35 transition-colors cursor-pointer"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleChapterRead}
+            aria-label={isChapterRead ? 'Capítulo leído (desmarcar)' : 'Marcar capítulo como leído'}
+            aria-pressed={isChapterRead}
+            title={isChapterRead ? 'Capítulo leído' : 'Marcar como leído'}
+            className={`inline-flex items-center justify-center w-14 h-10 rounded-lg border transition-colors cursor-pointer ${
+              isChapterRead
+                ? 'bg-emerald-700 border-emerald-700 text-white hover:bg-emerald-800'
+                : 'border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] text-[#1E3A8A] dark:text-[#93C5FD] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F]'
+            }`}
+          >
+            <CheckCheck className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleNextChapter}
+            disabled={bookId === 66 && chapter === 22}
+            aria-label="Siguiente capítulo"
+            title="Siguiente capítulo"
+            className="inline-flex items-center justify-center w-12 h-10 rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] disabled:opacity-35 transition-colors cursor-pointer"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -115,7 +115,7 @@ export function LiveOverlays({
       </AnimatePresence>
 
       {/* Non-intrusive Live Activity Toast Stack */}
-      <div className="fixed bottom-4 right-4 z-40 flex flex-col gap-2 max-w-xs sm:max-w-sm w-full pointer-events-none px-4 sm:px-0">
+      <div className="fixed bottom-18 inset-x-3 sm:inset-x-auto sm:right-4 z-40 flex flex-col gap-2 sm:w-96 sm:max-w-[calc(100vw-2rem)] pointer-events-none">
         <AnimatePresence>
           {toasts.map((toast) => (
             <motion.div
@@ -200,7 +200,7 @@ export function LiveOverlays({
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 20 }}
-              className="pointer-events-auto fixed bottom-6 left-1/2 -translate-x-1/2 bg-[#1C1917] dark:bg-[#EAE5DC] text-white dark:text-[#141210] px-5 py-3 rounded-xl shadow-lg flex items-center gap-3 max-w-md"
+              className="pointer-events-auto fixed bottom-20 left-1/2 -translate-x-1/2 bg-[#1C1917] dark:bg-[#EAE5DC] text-white dark:text-[#141210] px-5 py-3 rounded-xl shadow-lg flex items-center gap-3 w-max max-w-[calc(100vw-24px)]"
             >
               <span className="text-2xl">{nudgeVisual.emoji}</span>
               <div className="text-xs">

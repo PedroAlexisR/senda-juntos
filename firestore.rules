@@ -104,7 +104,7 @@ service cloud.firestore {
         && data.role in ['owner', 'partner']
         && isValidInviteCode(data.inviteCode)
         && data.accent in ['lapis', 'terracotta']
-        && data.translation in ['RV1960', 'PDT', 'BTX3']
+        && data.translation in ['RV1960', 'LBLA', 'PDT', 'BTX3']
         && data.currentBookId is int && data.currentBookId >= 1 && data.currentBookId <= 66
         && data.currentBookName is string && data.currentBookName.size() >= 1 && data.currentBookName.size() <= 40
         && data.currentChapter is int && data.currentChapter >= 1 && data.currentChapter <= 150
@@ -332,6 +332,7 @@ service cloud.firestore {
           && isValidId(memberId)
           && memberId == request.auth.uid
           && isValidSpaceMember(incoming())
+          && incoming().translation in ['RV1960', 'LBLA']
           && incoming().uid == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
@@ -355,6 +356,7 @@ service cloud.firestore {
           && isValidId(memberId)
           && memberId == request.auth.uid
           && isValidSpaceMember(incoming())
+          && (!incoming().diff(existing()).affectedKeys().hasAny(['translation']) || incoming().translation in ['RV1960', 'LBLA'])
           && incoming().uid == existing().uid
           && incoming().role == existing().role
           && incoming().inviteCode == existing().inviteCode

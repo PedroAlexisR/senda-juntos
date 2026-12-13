@@ -147,7 +147,7 @@
         },
         "translation": {
           "type": "string",
-          "enum": ["RV1960", "PDT", "BTX3"]
+          "enum": ["RV1960", "LBLA"]
         },
         "currentBookId": {
           "type": "integer"

@@ -8,6 +8,7 @@ function cleanVerseText(raw: string): string {
   return raw
     .replace(/<br\s*\/?>/gi, ' ')
     .replace(/<\/?[^>]+(>|$)/g, '')
+    .replace(/•\s*/g, '')
     .replace(/^['"]|['"]$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -36,7 +37,7 @@ export async function fetchChapter(
     // Ignore localStorage parse/quota errors
   }
 
-  // Primary source: Bolls.life Spanish translations (RV1960, PDT, BTX3)
+  // Primary source: Bolls.life Spanish translations (RV1960, LBLA)
   try {
     const res = await fetch(`https://bolls.life/get-text/${translation}/${bookId}/${chapter}/`);
     if (res.ok) {

@@ -7,7 +7,7 @@ import {
   orderBy,
   query,
 } from 'firebase/firestore';
-import { BookOpen, LogOut, MessageCircle, Moon, Sun } from 'lucide-react';
+import { MessageCircle, Moon, Sun } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthOnboarding } from './components/AuthOnboarding';
 import { BibleReader } from './components/BibleReader';
@@ -24,7 +24,7 @@ import {
 } from './components/NotificationMenu';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PartnerSidebar, type SidebarTab } from './components/PartnerSidebar';
-import { PWAInstallButton } from './components/PWAInstallButton';
+import { SettingsMenu } from './components/SettingsMenu';
 import { getBookById } from './data/bibleBooks';
 import {
   auth,
@@ -40,6 +40,7 @@ import {
   markChatAsSeen,
   sendPresenceHeartbeat,
   toggleChapterRead,
+  updateMemberPreferences,
   updateReadingPosition,
   updateTypingState,
 } from './services/coupleStore';
@@ -51,6 +52,7 @@ import type {
   Debate,
   Space,
   SpaceMember,
+  TranslationCode,
   TypingContext,
   VerseAlert,
 } from './types';
@@ -72,6 +74,16 @@ function WorkspaceApp() {
       return localStorage.getItem('senda_dark') === '1';
     } catch {
       return false;
+    }
+  });
+
+  const [fontScale, setFontScale] = useState<'sm' | 'md' | 'lg'>(() => {
+    try {
+      const saved = localStorage.getItem('senda_font_scale');
+      if (saved === 'sm' || saved === 'md' || saved === 'lg') return saved;
+      return 'md';
+    } catch {
+      return 'md';
     }
   });
 
@@ -165,6 +177,14 @@ function WorkspaceApp() {
       // Ignore storage error
     }
   }, [soundEnabled]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('senda_font_scale', fontScale);
+    } catch {
+      // Ignore storage error
+    }
+  }, [fontScale]);
 
   const pushToast = useCallback((toast: LiveToastItem) => {
     setToasts((prev) => [...prev.slice(-2), toast]);
@@ -581,8 +601,23 @@ function WorkspaceApp() {
     };
   }, [authReady, uid, activeSpaceId, me]);
 
+  // Auto-migrate any deprecated translation code (e.g. PDT / BTX3) to RV1960
+  const migratedTranslationRef = useRef(false);
+  useEffect(() => {
+    if (
+      me &&
+      activeSpaceId &&
+      !migratedTranslationRef.current &&
+      me.translation !== 'RV1960' &&
+      me.translation !== 'LBLA'
+    ) {
+      migratedTranslationRef.current = true;
+      void updateMemberPreferences(activeSpaceId, me.uid, { translation: 'RV1960' });
+    }
+  }, [me, activeSpaceId]);
+
   // Fetch Bible chapter text
-  const translation = me?.translation ?? 'RV1960';
+  const translation: TranslationCode = me?.translation === 'LBLA' ? 'LBLA' : 'RV1960';
   useEffect(() => {
     if (!activeSpaceId) return;
     let cancelled = false;
@@ -708,7 +743,6 @@ function WorkspaceApp() {
     }
   }, [activeSpaceId, uid, me, messages]);
 
-  const currentBook = getBookById(bookId);
   const myBookChapters = myProgressMap[bookId] ?? [];
   const isChapterRead = myBookChapters.includes(chapter);
 
@@ -927,7 +961,7 @@ function WorkspaceApp() {
   }
 
   return (
-    <div className="min-h-screen lg:h-screen flex flex-col bg-[#FBF9F5] dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC]">
+    <div className="h-[100dvh] flex flex-col overflow-hidden bg-[#FBF9F5] dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC]">
       <LiveOverlays
         pendingAlert={pendingAlert}
         activeNudge={activeNudge}
@@ -943,52 +977,29 @@ function WorkspaceApp() {
         onDismissToast={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
 
-      {/* Clean 3-Zone Top Bar */}
-      <header className="border-b border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8 shrink-0">
-        {/* Zone 1: Single-element wordmark */}
-        <span className="font-display text-2xl font-semibold tracking-tight whitespace-nowrap shrink-0">
+      {/* Clean Top Bar: Wordmark left · Settings, Notifications, Chat right */}
+      <header className="border-b border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3 shrink-0">
+        <span className="font-display text-xl sm:text-2xl font-semibold tracking-tight whitespace-nowrap shrink-0">
           Senda Juntos
         </span>
 
-        {/* Zone 2: Concise single-line navigation links */}
-        <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-[#6B655E] dark:text-[#A8A095]">
-          <button
-            type="button"
-            onClick={() => setNavigatorOpen(true)}
-            className="hover:text-[#1C1917] dark:hover:text-[#EAE5DC] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Libros y búsqueda
-          </button>
-          <button
-            type="button"
-            onClick={() =>
+        <div className="flex items-center gap-2 shrink-0">
+          <SettingsMenu
+            translation={translation}
+            onChangeTranslation={(next) =>
+              void updateMemberPreferences(space.id, me.uid, { translation: next })
+            }
+            fontScale={fontScale}
+            onFontScaleChange={setFontScale}
+            darkMode={darkMode}
+            onToggleDarkMode={() => setDarkMode((d) => !d)}
+            bookmarkLabel={`${getBookById(me.bookmarkBookId).shortName} ${me.bookmarkChapter}:${me.bookmarkVerse}`}
+            onGoToBookmark={() =>
               handleNavigate(me.bookmarkBookId, me.bookmarkChapter, me.bookmarkVerse)
             }
-            className="hover:text-[#1C1917] dark:hover:text-[#EAE5DC] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Mi marcador
-          </button>
-          <button
-            type="button"
-            onClick={() => setDarkMode((d) => !d)}
-            className="inline-flex items-center gap-1.5 hover:text-[#1C1917] dark:hover:text-[#EAE5DC] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            {darkMode ? 'Modo día' : 'Modo noche'}
-          </button>
-          <button
-            type="button"
-            onClick={() => void signOutUser()}
-            className="inline-flex items-center gap-1.5 hover:text-[#1C1917] dark:hover:text-[#EAE5DC] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Salir
-          </button>
-        </nav>
+            onSignOut={() => void signOutUser()}
+          />
 
-        {/* Zone 3: Primary Action & Notification Center */}
-        <div className="flex items-center gap-2 shrink-0">
-          <PWAInstallButton compactOnMobile />
           <NotificationMenu
             items={notificationFeed}
             unreadCount={totalUnreadNotifications}
@@ -1001,23 +1012,18 @@ function WorkspaceApp() {
 
           <button
             type="button"
-            onClick={() => setNavigatorOpen(true)}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#1E3A8A] text-white hover:bg-[#1E3A8A]/90 transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
+            onClick={() => {
+              setSidebarTab('chat');
+              setMobilePanelOpen(true);
+            }}
+            aria-label="Abrir chat con pareja"
+            title="Chat con pareja"
+            className="relative inline-flex items-center justify-center w-9 h-9 rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] text-[#9F1239] dark:text-[#FDA4AF] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] transition-colors cursor-pointer shrink-0"
           >
-            <BookOpen className="w-3.5 h-3.5" />
-            {currentBook.shortName} {chapter}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setMobilePanelOpen(true)}
-            className="relative lg:hidden inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <MessageCircle className="w-3.5 h-3.5 text-[#9F1239] dark:text-[#FDA4AF]" />
-            Pareja
+            <MessageCircle className="w-4 h-4" />
             {unreadChatCount > 0 && (
-              <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-[#9F1239] text-white text-[10px] font-semibold tabular-nums">
-                {unreadChatCount}
+              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#9F1239] text-white text-[10px] font-semibold tabular-nums flex items-center justify-center">
+                {unreadChatCount > 9 ? '9+' : unreadChatCount}
               </span>
             )}
           </button>
@@ -1037,6 +1043,8 @@ function WorkspaceApp() {
           loadingVerses={loadingVerses}
           versesError={versesError}
           isChapterRead={isChapterRead}
+          fontScale={fontScale}
+          onFontScaleChange={setFontScale}
           annotations={annotations}
           debates={debates}
           latestSentAlert={latestSentAlert}
@@ -1045,6 +1053,7 @@ function WorkspaceApp() {
           onNavigate={handleNavigate}
           onVerseFocus={handleVerseFocus}
           onToggleChapterRead={() => void handleToggleChapterRead()}
+          onOpenBookNavigator={() => setNavigatorOpen(true)}
           onOpenDebateInSidebar={(debateId) => {
             setSelectedDebateId(debateId);
             setSidebarTab('debates');
