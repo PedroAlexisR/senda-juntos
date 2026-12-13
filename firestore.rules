@@ -93,11 +93,17 @@ service cloud.firestore {
           'currentBookId', 'currentBookName', 'currentChapter', 'currentVerse',
           'bookmarkBookId', 'bookmarkBookName', 'bookmarkChapter', 'bookmarkVerse',
           'chaptersReadCount', 'isOnline', 'lastActiveAt', 'createdAt', 'updatedAt',
-          'typingState', 'typingUpdatedAt', 'lastSeenChatAt'
+          'typingState', 'typingUpdatedAt', 'lastSeenChatAt',
+          'readingSeconds', 'streakDays', 'bestStreakDays', 'lastReadDate', 'recentReadDates'
         ])
         && (!('typingState' in data) || data.typingState in ['', 'chat', 'debate', 'note'])
         && (!('typingUpdatedAt' in data) || data.typingUpdatedAt is timestamp)
         && (!('lastSeenChatAt' in data) || data.lastSeenChatAt is timestamp)
+        && (!('readingSeconds' in data) || (data.readingSeconds is int && data.readingSeconds >= 0 && data.readingSeconds <= 100000000))
+        && (!('streakDays' in data) || (data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 5000))
+        && (!('bestStreakDays' in data) || (data.bestStreakDays is int && data.bestStreakDays >= 0 && data.bestStreakDays <= 5000))
+        && (!('lastReadDate' in data) || (data.lastReadDate is string && data.lastReadDate.size() <= 10))
+        && (!('recentReadDates' in data) || (data.recentReadDates is list && data.recentReadDates.size() <= 90 && (data.recentReadDates.size() == 0 || data.recentReadDates[0] is string)))
         && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && data.photoURL is string && data.photoURL.size() <= 500
@@ -239,6 +245,70 @@ service cloud.firestore {
         && data.verseText is string && data.verseText.size() <= 1000
         && data.note is string && data.note.size() <= 300
         && data.acknowledged is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMilestone(data) {
+      return data.keys().hasAll([
+          'id', 'actorId', 'actorName', 'kind', 'chaptersCount',
+          'durationLabel', 'bookName', 'message', 'seenByPartner', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'actorId', 'actorName', 'kind', 'chaptersCount',
+          'durationLabel', 'bookName', 'message', 'seenByPartner', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.actorId)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80
+        && data.kind in ['chapters', 'book', 'streak', 'time']
+        && data.chaptersCount is int && data.chaptersCount >= 0 && data.chaptersCount <= 1189
+        && data.durationLabel is string && data.durationLabel.size() <= 60
+        && data.bookName is string && data.bookName.size() <= 40
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 400
+        && data.seenByPartner is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAlmanacEntry(data) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'authorName', 'dateStr', 'kind', 'title', 'notes', 'verses', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'authorId', 'authorName', 'dateStr', 'kind', 'title', 'notes', 'verses', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.dateStr is string && data.dateStr.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.kind in ['church_sunday', 'church_extra', 'special_date']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.notes is string && data.notes.size() <= 2000
+        && data.verses is list && data.verses.size() <= 10 && (data.verses.size() == 0 || data.verses[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoupleRequest(data) {
+      return data.keys().hasAll([
+          'id', 'senderId', 'senderName', 'kind', 'message',
+          'refBookId', 'refBookName', 'refChapter', 'refVerse', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'senderId', 'senderName', 'kind', 'message',
+          'refBookId', 'refBookName', 'refChapter', 'refVerse', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && data.kind in ['prayer', 'reading']
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 500
+        && data.refBookId is int && data.refBookId >= 0 && data.refBookId <= 66
+        && data.refBookName is string && data.refBookName.size() <= 40
+        && data.refChapter is int && data.refChapter >= 0 && data.refChapter <= 150
+        && data.refVerse is int && data.refVerse >= 0 && data.refVerse <= 200
+        && data.status in ['pending', 'accepted', 'completed']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -397,6 +467,14 @@ service cloud.firestore {
             (
               incoming().diff(existing()).affectedKeys().hasOnly(['lastSeenChatAt', 'isOnline', 'lastActiveAt', 'updatedAt'])
               && incoming().lastSeenChatAt == request.time
+            )
+            ||
+            // Action: Update Bible reading time and streak stats
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'readingSeconds', 'streakDays', 'bestStreakDays', 'lastReadDate', 'recentReadDates',
+                'isOnline', 'lastActiveAt', 'updatedAt'
+              ])
             )
           );
         allow delete: if false;
@@ -679,6 +757,127 @@ service cloud.firestore {
           && spaceExists(spaceId)
           && isSpaceMember(spaceId);
         allow delete: if false;
+      }
+
+      // Dynamic Reading Milestones
+      match /milestones/{milestoneId} {
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(milestoneId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow list: if isSignedIn() && isValidId(spaceId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow create: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(milestoneId)
+          && isValidMilestone(incoming())
+          && incoming().id == milestoneId
+          && incoming().actorId == request.auth.uid
+          && incoming().seenByPartner == false
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
+        allow update: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(milestoneId)
+          && isValidMilestone(incoming())
+          && existing().actorId != request.auth.uid
+          && existing().seenByPartner == false
+          && incoming().seenByPartner == true
+          && incoming().id == existing().id
+          && incoming().actorId == existing().actorId
+          && incoming().actorName == existing().actorName
+          && incoming().kind == existing().kind
+          && incoming().chaptersCount == existing().chaptersCount
+          && incoming().durationLabel == existing().durationLabel
+          && incoming().bookName == existing().bookName
+          && incoming().message == existing().message
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['seenByPartner', 'updatedAt'])
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
+        allow delete: if false;
+      }
+
+      // Shared Couple Almanac (Church attendance, special dates, sermon notes, verse citations)
+      match /almanac/{entryId} {
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(entryId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow list: if isSignedIn() && isValidId(spaceId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow create: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(entryId)
+          && isValidAlmanacEntry(incoming())
+          && incoming().id == entryId
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
+        allow update: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(entryId)
+          && isValidAlmanacEntry(incoming())
+          && existing().authorId == request.auth.uid
+          && incoming().id == existing().id
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'dateStr', 'kind', 'title', 'notes', 'verses', 'authorName', 'updatedAt'
+          ])
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
+        allow delete: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(entryId)
+          && existing().authorId == request.auth.uid
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
+      }
+
+      // Couple Reading & Prayer Petitions
+      match /requests/{requestId} {
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(requestId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow list: if isSignedIn() && isValidId(spaceId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow create: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(requestId)
+          && isValidCoupleRequest(incoming())
+          && incoming().id == requestId
+          && incoming().senderId == request.auth.uid
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
+        allow update: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(requestId)
+          && isValidCoupleRequest(incoming())
+          && incoming().id == existing().id
+          && incoming().senderId == existing().senderId
+          && incoming().senderName == existing().senderName
+          && incoming().kind == existing().kind
+          && incoming().message == existing().message
+          && incoming().refBookId == existing().refBookId
+          && incoming().refBookName == existing().refBookName
+          && incoming().refChapter == existing().refChapter
+          && incoming().refVerse == existing().refVerse
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
+        allow delete: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(requestId)
+          && existing().senderId == request.auth.uid
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
       }
     }
   }

@@ -20,13 +20,20 @@ import {
 import { getBookById } from '../data/bibleBooks';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  AlmanacEntryKind,
+  AlmanacVerseRef,
+  CoupleRequestKind,
+  CoupleRequestStatus,
   HighlightColor,
   MemberAccent,
+  MilestoneKind,
   NudgeKind,
+  SpaceMember,
   TranslationCode,
   TypingContext,
   UserProfile,
 } from '../types';
+import { computeStreakFromDates, toLocalDateStr } from '../utils/readingStats';
 
 function clampStr(val: string | null | undefined, max: number, fallback = ''): string {
   const clean = (val ?? fallback).trim();
@@ -148,6 +155,11 @@ export async function createCoupleSpace(user: User, rawSpaceName: string): Promi
       bookmarkVerse: 1,
       chaptersReadCount: 0,
       isOnline: true,
+      readingSeconds: 0,
+      streakDays: 0,
+      bestStreakDays: 0,
+      lastReadDate: '',
+      recentReadDates: [],
       typingState: '' as TypingContext,
       typingUpdatedAt: serverTimestamp(),
       lastSeenChatAt: serverTimestamp(),
@@ -228,6 +240,11 @@ export async function joinCoupleSpaceByCode(user: User, rawCode: string): Promis
       bookmarkVerse: 1,
       chaptersReadCount: 0,
       isOnline: true,
+      readingSeconds: 0,
+      streakDays: 0,
+      bestStreakDays: 0,
+      lastReadDate: '',
+      recentReadDates: [],
       typingState: '' as TypingContext,
       typingUpdatedAt: serverTimestamp(),
       lastSeenChatAt: serverTimestamp(),
@@ -396,6 +413,78 @@ export async function toggleChapterRead(
     return !exists;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function toggleEntireBookRead(
+  spaceId: string,
+  uid: string,
+  bookId: number,
+  currentBookChapters: number[],
+  currentTotalReadCount: number
+): Promise<boolean> {
+  const book = getBookById(bookId);
+  const isAlreadyComplete = currentBookChapters.length >= book.chapters;
+  const nextChapters = isAlreadyComplete
+    ? []
+    : Array.from({ length: book.chapters }, (_, i) => i + 1);
+  const delta = nextChapters.length - currentBookChapters.length;
+  const nextTotal = Math.max(0, Math.min(1189, currentTotalReadCount + delta));
+  const path = `spaces/${spaceId}/members/${uid}/progress/${bookId}`;
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'spaces', spaceId, 'members', uid, 'progress', String(bookId)), {
+      bookId,
+      chapters: nextChapters,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'spaces', spaceId, 'members', uid), {
+      chaptersReadCount: nextTotal,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return !isAlreadyComplete;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function recordReadingActivity(
+  spaceId: string,
+  uid: string,
+  member: SpaceMember,
+  addedSeconds: number,
+  markTodayActive: boolean
+): Promise<{ streakDays: number; readingSeconds: number }> {
+  const path = `spaces/${spaceId}/members/${uid}`;
+  const todayStr = toLocalDateStr();
+  const prevSeconds = member.readingSeconds ?? 0;
+  const nextSeconds = Math.max(0, Math.min(100_000_000, prevSeconds + Math.max(0, Math.round(addedSeconds))));
+
+  const prevDates = Array.isArray(member.recentReadDates) ? member.recentReadDates : [];
+  const nextDatesSet = new Set(prevDates);
+  if (markTodayActive) {
+    nextDatesSet.add(todayStr);
+  }
+  const nextDates = Array.from(nextDatesSet).sort().slice(-90);
+  const computedStreak = computeStreakFromDates(nextDates);
+  const nextBest = Math.max(member.bestStreakDays ?? 0, computedStreak);
+
+  try {
+    await updateDoc(doc(db, 'spaces', spaceId, 'members', uid), {
+      readingSeconds: nextSeconds,
+      streakDays: computedStreak,
+      bestStreakDays: nextBest,
+      lastReadDate: markTodayActive ? todayStr : member.lastReadDate ?? '',
+      recentReadDates: nextDates,
+      isOnline: true,
+      lastActiveAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return { streakDays: computedStreak, readingSeconds: nextSeconds };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -721,5 +810,167 @@ export async function acknowledgeVerseAlert(spaceId: string, alertId: string): P
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function publishReadingMilestone(params: {
+  spaceId: string;
+  actorId: string;
+  actorName: string;
+  kind: MilestoneKind;
+  chaptersCount: number;
+  durationLabel: string;
+  bookName: string;
+  message: string;
+}): Promise<void> {
+  const milestoneId = makeId('mil');
+  const path = `spaces/${params.spaceId}/milestones/${milestoneId}`;
+  try {
+    await setDoc(doc(db, 'spaces', params.spaceId, 'milestones', milestoneId), {
+      id: milestoneId,
+      actorId: params.actorId,
+      actorName: clampStr(params.actorName, 80, 'Lector'),
+      kind: params.kind,
+      chaptersCount: Math.max(0, Math.min(1189, Math.round(params.chaptersCount))),
+      durationLabel: clampStr(params.durationLabel, 60, 'hoy'),
+      bookName: clampStr(params.bookName, 40, ''),
+      message: clampStr(params.message, 400, '¡Buen avance de lectura!'),
+      seenByPartner: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function markMilestoneSeen(spaceId: string, milestoneId: string): Promise<void> {
+  const path = `spaces/${spaceId}/milestones/${milestoneId}`;
+  try {
+    await updateDoc(doc(db, 'spaces', spaceId, 'milestones', milestoneId), {
+      seenByPartner: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function saveAlmanacEntry(params: {
+  spaceId: string;
+  authorId: string;
+  authorName: string;
+  dateStr: string;
+  kind: AlmanacEntryKind;
+  title: string;
+  notes: string;
+  verses: AlmanacVerseRef[];
+  existingId?: string;
+}): Promise<void> {
+  const entryId = params.existingId || makeId('alm');
+  const path = `spaces/${params.spaceId}/almanac/${entryId}`;
+  const cleanVerses = params.verses.slice(0, 10).map((v) => ({
+    bookId: v.bookId,
+    bookName: clampStr(v.bookName, 40, 'Génesis'),
+    chapter: v.chapter,
+    verse: v.verse,
+    text: clampStr(v.text, 500, ''),
+  }));
+
+  try {
+    if (params.existingId) {
+      await updateDoc(doc(db, 'spaces', params.spaceId, 'almanac', entryId), {
+        dateStr: params.dateStr,
+        kind: params.kind,
+        title: clampStr(params.title, 120, 'Día especial'),
+        notes: clampStr(params.notes, 2000, ''),
+        verses: cleanVerses,
+        authorName: clampStr(params.authorName, 80, 'Lector'),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'spaces', params.spaceId, 'almanac', entryId), {
+        id: entryId,
+        authorId: params.authorId,
+        authorName: clampStr(params.authorName, 80, 'Lector'),
+        dateStr: params.dateStr,
+        kind: params.kind,
+        title: clampStr(params.title, 120, 'Día especial'),
+        notes: clampStr(params.notes, 2000, ''),
+        verses: cleanVerses,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteAlmanacEntry(spaceId: string, entryId: string): Promise<void> {
+  const path = `spaces/${spaceId}/almanac/${entryId}`;
+  try {
+    await deleteDoc(doc(db, 'spaces', spaceId, 'almanac', entryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function sendCoupleRequest(params: {
+  spaceId: string;
+  senderId: string;
+  senderName: string;
+  kind: CoupleRequestKind;
+  message: string;
+  refBookId?: number;
+  refChapter?: number;
+  refVerse?: number;
+}): Promise<void> {
+  const requestId = makeId('req');
+  const path = `spaces/${params.spaceId}/requests/${requestId}`;
+  const refBook = params.refBookId ? getBookById(params.refBookId) : null;
+
+  try {
+    await setDoc(doc(db, 'spaces', params.spaceId, 'requests', requestId), {
+      id: requestId,
+      senderId: params.senderId,
+      senderName: clampStr(params.senderName, 80, 'Lector'),
+      kind: params.kind,
+      message: clampStr(params.message, 500, 'Oremos juntos'),
+      refBookId: refBook ? refBook.bookId : 0,
+      refBookName: refBook ? clampStr(refBook.name, 40, '') : '',
+      refChapter: params.refChapter ?? 0,
+      refVerse: params.refVerse ?? 0,
+      status: 'pending' as CoupleRequestStatus,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateCoupleRequestStatus(
+  spaceId: string,
+  requestId: string,
+  status: CoupleRequestStatus
+): Promise<void> {
+  const path = `spaces/${spaceId}/requests/${requestId}`;
+  try {
+    await updateDoc(doc(db, 'spaces', spaceId, 'requests', requestId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteCoupleRequest(spaceId: string, requestId: string): Promise<void> {
+  const path = `spaces/${spaceId}/requests/${requestId}`;
+  try {
+    await deleteDoc(doc(db, 'spaces', spaceId, 'requests', requestId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

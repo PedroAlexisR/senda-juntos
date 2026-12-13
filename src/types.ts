@@ -70,6 +70,11 @@ export interface SpaceMember {
   bookmarkVerse: number;
   chaptersReadCount: number;
   isOnline: boolean;
+  readingSeconds?: number;
+  streakDays?: number;
+  bestStreakDays?: number;
+  lastReadDate?: string;
+  recentReadDates?: string[];
   typingState?: TypingContext;
   typingUpdatedAt?: Timestamp;
   lastSeenChatAt?: Timestamp;
@@ -160,3 +165,61 @@ export interface VerseAlert {
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
+
+export type MilestoneKind = 'chapters' | 'book' | 'streak' | 'time';
+
+export interface ReadingMilestone {
+  id: string;
+  actorId: string;
+  actorName: string;
+  kind: MilestoneKind;
+  chaptersCount: number;
+  durationLabel: string;
+  bookName: string;
+  message: string;
+  seenByPartner: boolean;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type AlmanacEntryKind = 'church_sunday' | 'church_extra' | 'special_date';
+
+export interface AlmanacVerseRef {
+  bookId: number;
+  bookName: string;
+  chapter: number;
+  verse: number;
+  text: string;
+}
+
+export interface AlmanacEntry {
+  id: string;
+  authorId: string;
+  authorName: string;
+  dateStr: string; // YYYY-MM-DD
+  kind: AlmanacEntryKind;
+  title: string;
+  notes: string;
+  verses: AlmanacVerseRef[];
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type CoupleRequestKind = 'prayer' | 'reading';
+export type CoupleRequestStatus = 'pending' | 'accepted' | 'completed';
+
+export interface CoupleRequest {
+  id: string;
+  senderId: string;
+  senderName: string;
+  kind: CoupleRequestKind;
+  message: string;
+  refBookId: number;
+  refBookName: string;
+  refChapter: number;
+  refVerse: number;
+  status: CoupleRequestStatus;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+

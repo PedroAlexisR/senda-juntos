@@ -9,11 +9,17 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
+  BookOpen,
+  CalendarDays,
   CheckCircle2,
+  Clock,
+  Flame,
+  HandHeart,
   Highlighter,
   MessageCircle,
   MessageSquarePlus,
   Send,
+  Sparkles,
   TrendingUp,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -24,17 +30,35 @@ import {
   toggleDebateStatus,
 } from '../services/coupleStore';
 import type {
+  AlmanacEntry,
   Annotation,
   ChatMessage,
+  CoupleRequest,
   Debate,
   DebateReply,
+  ReadingMilestone,
   Space,
   SpaceMember,
+  TranslationCode,
   TypingContext,
 } from '../types';
+import {
+  computeCoupleStreak,
+  computeStreakFromDates,
+  formatReadingDuration,
+  formatRelativeTimeEs,
+} from '../utils/readingStats';
+import { AlmanacPanel } from './AlmanacPanel';
 import { CoupleChat } from './CoupleChat';
+import { RequestsPanel } from './RequestsPanel';
 
-export type SidebarTab = 'chat' | 'debates' | 'annotations' | 'progress';
+export type SidebarTab =
+  | 'chat'
+  | 'debates'
+  | 'annotations'
+  | 'progress'
+  | 'almanac'
+  | 'requests';
 
 interface PartnerSidebarProps {
   space: Space;
@@ -47,12 +71,20 @@ interface PartnerSidebarProps {
   messages: ChatMessage[];
   annotations: Annotation[];
   debates: Debate[];
+  almanacEntries: AlmanacEntry[];
+  requests: CoupleRequest[];
+  milestones: ReadingMilestone[];
   myProgressMap: Record<number, number[]>;
   partnerProgressMap: Record<number, number[]>;
   unreadChatCount: number;
+  currentBookId: number;
+  currentChapter: number;
+  translation: TranslationCode;
+  liveSessionSeconds: number;
   partnerTyping: TypingContext;
   onTypingActivity: (ctx: TypingContext) => void;
   onMarkChatSeen: () => void;
+  onOpenBookNavigator: () => void;
   onNavigateToVerse: (bookId: number, chapter: number, verse: number) => void;
 }
 
@@ -73,12 +105,20 @@ export function PartnerSidebar({
   messages,
   annotations,
   debates,
+  almanacEntries,
+  requests,
+  milestones,
   myProgressMap,
   partnerProgressMap,
   unreadChatCount,
+  currentBookId,
+  currentChapter,
+  translation,
+  liveSessionSeconds,
   partnerTyping,
   onTypingActivity,
   onMarkChatSeen,
+  onOpenBookNavigator,
   onNavigateToVerse,
 }: PartnerSidebarProps) {
   const [annFilter, setAnnFilter] = useState<'all' | 'mine' | 'partner'>('all');
@@ -196,12 +236,35 @@ export function PartnerSidebar({
   };
 
   const openDebatesCount = debates.filter((d) => d.status === 'open').length;
+  const pendingRequestsCount = requests.filter(
+    (r) => r.senderId !== me.uid && r.status === 'pending'
+  ).length;
+
+  const myStreak = Math.max(
+    computeStreakFromDates(me.recentReadDates),
+    me.streakDays ?? 0
+  );
+  const partnerStreak = partner
+    ? Math.max(computeStreakFromDates(partner.recentReadDates), partner.streakDays ?? 0)
+    : 0;
+  const coupleStreak = partner
+    ? computeCoupleStreak(me.recentReadDates, partner.recentReadDates)
+    : 0;
+  const myReadingTotalSeconds = (me.readingSeconds ?? 0) + liveSessionSeconds;
+  const partnerReadingTotalSeconds = partner?.readingSeconds ?? 0;
+  const myCompletedBooks = useMemo(
+    () =>
+      BIBLE_BOOKS.filter(
+        (b) => (myProgressMap[b.bookId] ?? []).length >= b.chapters
+      ).length,
+    [myProgressMap]
+  );
 
   return (
     <aside className="w-full lg:w-[390px] xl:w-[420px] shrink-0 border-t lg:border-t-0 lg:border-l border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#191613] flex flex-col min-h-0 h-full">
-      {/* Segmented Navigation Tabs */}
-      <div className="p-3 border-b border-[#E5DFD3] dark:border-[#2E2924]">
-        <div className="grid grid-cols-4 gap-1 p-1 bg-[#F3EFE6] dark:bg-[#24201C] rounded-lg">
+      {/* Segmented Navigation Tabs (2 neat rows of 3 so labels never truncate) */}
+      <div className="p-2.5 border-b border-[#E5DFD3] dark:border-[#2E2924] shrink-0">
+        <div className="grid grid-cols-3 gap-1 p-1 bg-[#F3EFE6] dark:bg-[#24201C] rounded-lg">
           <button
             type="button"
             onClick={() => onTabChange('chat')}
@@ -211,8 +274,8 @@ export function PartnerSidebar({
                 : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC]'
             }`}
           >
-            <MessageCircle className="w-3.5 h-3.5" />
-            Chat{unreadChatCount > 0 ? ` (${unreadChatCount})` : ''}
+            <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+            <span>Chat{unreadChatCount > 0 ? ` (${unreadChatCount})` : ''}</span>
           </button>
 
           <button
@@ -224,8 +287,8 @@ export function PartnerSidebar({
                 : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC]'
             }`}
           >
-            <MessageSquarePlus className="w-3.5 h-3.5" />
-            Debates{openDebatesCount > 0 ? ` (${openDebatesCount})` : ''}
+            <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
+            <span>Debates{openDebatesCount > 0 ? ` (${openDebatesCount})` : ''}</span>
           </button>
 
           <button
@@ -237,8 +300,8 @@ export function PartnerSidebar({
                 : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC]'
             }`}
           >
-            <Highlighter className="w-3.5 h-3.5" />
-            Notas
+            <Highlighter className="w-3.5 h-3.5 shrink-0" />
+            <span>Notas</span>
           </button>
 
           <button
@@ -250,8 +313,34 @@ export function PartnerSidebar({
                 : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC]'
             }`}
           >
-            <TrendingUp className="w-3.5 h-3.5" />
-            Progreso
+            <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+            <span>Progreso</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onTabChange('almanac')}
+            className={`py-2 px-1.5 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+              activeTab === 'almanac'
+                ? 'bg-white dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC] shadow-sm'
+                : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC]'
+            }`}
+          >
+            <CalendarDays className="w-3.5 h-3.5 shrink-0" />
+            <span>Almanaque</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onTabChange('requests')}
+            className={`py-2 px-1.5 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+              activeTab === 'requests'
+                ? 'bg-white dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC] shadow-sm'
+                : 'text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC]'
+            }`}
+          >
+            <HandHeart className="w-3.5 h-3.5 shrink-0" />
+            <span>Peticiones{pendingRequestsCount > 0 ? ` (${pendingRequestsCount})` : ''}</span>
           </button>
         </div>
       </div>
@@ -498,12 +587,90 @@ export function PartnerSidebar({
         </div>
       )}
 
-      {/* TAB 4: COOPERATIVE READING PROGRESS */}
+      {/* TAB 4: COOPERATIVE READING PROGRESS & STATS ZONE */}
       {activeTab === 'progress' && (
         <div className="flex-1 overflow-y-auto p-5 space-y-6">
+          {/* Streaks & Reading Time Zone */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-2xl font-semibold">Estadísticas y progreso</h3>
+              <button
+                type="button"
+                onClick={onOpenBookNavigator}
+                className="text-xs font-medium text-[#1E3A8A] dark:text-[#93C5FD] hover:underline cursor-pointer shrink-0"
+              >
+                Marcar libro
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="p-3.5 rounded-xl border border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210]">
+                <p className="text-[11px] font-medium text-[#6B655E] dark:text-[#A8A095] flex items-center gap-1.5">
+                  <Flame className="w-3.5 h-3.5 text-[#1E3A8A] dark:text-[#93C5FD]" />
+                  Racha individual
+                </p>
+                <p className="mt-1 font-display text-2xl font-semibold tabular-nums text-[#1C1917] dark:text-[#EAE5DC]">
+                  {myStreak} {myStreak === 1 ? 'día' : 'días'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#6B655E] dark:text-[#A8A095] tabular-nums">
+                  Mejor: {Math.max(me.bestStreakDays ?? 0, myStreak)} d
+                  {partner ? ` · ${partner.displayName.split(' ')[0]}: ${partnerStreak} d` : ''}
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl border border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210]">
+                <p className="text-[11px] font-medium text-[#6B655E] dark:text-[#A8A095] flex items-center gap-1.5">
+                  <Flame className="w-3.5 h-3.5 text-[#9F1239] dark:text-[#FDA4AF]" />
+                  Racha conjunta
+                </p>
+                <p className="mt-1 font-display text-2xl font-semibold tabular-nums text-[#9F1239] dark:text-[#FDA4AF]">
+                  {coupleStreak} {coupleStreak === 1 ? 'día' : 'días'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#6B655E] dark:text-[#A8A095]">
+                  Días seguidos ambos leyendo
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl border border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[#6B655E] dark:text-[#A8A095] flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-[#1E3A8A] dark:text-[#93C5FD]" />
+                  Tiempo leyendo la Biblia
+                </span>
+                <span className="text-xs font-semibold tabular-nums text-[#1C1917] dark:text-[#EAE5DC]">
+                  Juntos: {formatReadingDuration(myReadingTotalSeconds + partnerReadingTotalSeconds)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-[#6B655E] dark:text-[#A8A095] tabular-nums">
+                <span>
+                  Tú:{' '}
+                  <strong className="font-semibold text-[#1E3A8A] dark:text-[#93C5FD]">
+                    {formatReadingDuration(myReadingTotalSeconds)}
+                  </strong>
+                </span>
+                {partner && (
+                  <span>
+                    {partner.displayName.split(' ')[0]}:{' '}
+                    <strong className="font-semibold text-[#9F1239] dark:text-[#FDA4AF]">
+                      {formatReadingDuration(partnerReadingTotalSeconds)}
+                    </strong>
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
           {/* Overall Comparison */}
-          <div className="space-y-4">
-            <h3 className="font-display text-2xl font-semibold">Progreso de lectura</h3>
+          <div className="space-y-3">
+            <div className="flex items-baseline justify-between">
+              <h4 className="text-xs uppercase tracking-widest text-[#6B655E] dark:text-[#A8A095]">
+                Avance bíblico
+              </h4>
+              <span className="text-[11px] text-[#6B655E] dark:text-[#A8A095] tabular-nums">
+                {myCompletedBooks}/66 libros completos
+              </span>
+            </div>
 
             <div className="p-4 rounded-xl border border-[#E5DFD3] dark:border-[#2E2924] space-y-3">
               <div className="flex items-baseline justify-between">
@@ -565,6 +732,32 @@ export function PartnerSidebar({
             )}
           </div>
 
+          {/* Recent Reading Milestones */}
+          {milestones.length > 0 && (
+            <div className="pt-4 border-t border-[#E5DFD3] dark:border-[#2E2924] space-y-2.5">
+              <h4 className="text-xs uppercase tracking-widest text-[#6B655E] dark:text-[#A8A095] flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                Hitos recientes
+              </h4>
+              <div className="space-y-2">
+                {milestones.slice(0, 5).map((m) => (
+                  <div
+                    key={m.id}
+                    className="p-3 rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] text-xs"
+                  >
+                    <p className="text-[#1C1917] dark:text-[#EAE5DC] leading-relaxed">
+                      {m.message}
+                    </p>
+                    <p className="mt-1 text-[11px] text-[#6B655E] dark:text-[#A8A095]">
+                      {m.actorName.split(' ')[0]} ·{' '}
+                      {formatRelativeTimeEs(m.createdAt?.toMillis?.() ?? 0)}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Bookmarks ("Por qué parte se quedó cada uno") */}
           <div className="pt-4 border-t border-[#E5DFD3] dark:border-[#2E2924] space-y-3">
             <h4 className="text-xs uppercase tracking-widest text-[#6B655E] dark:text-[#A8A095]">
@@ -620,13 +813,23 @@ export function PartnerSidebar({
 
           {/* Started Books Breakdown */}
           <div className="pt-4 border-t border-[#E5DFD3] dark:border-[#2E2924] space-y-3">
-            <h4 className="text-xs uppercase tracking-widest text-[#6B655E] dark:text-[#A8A095]">
-              Libros iniciados
-            </h4>
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-xs uppercase tracking-widest text-[#6B655E] dark:text-[#A8A095]">
+                Libros iniciados
+              </h4>
+              <button
+                type="button"
+                onClick={onOpenBookNavigator}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1E3A8A] dark:text-[#93C5FD] hover:underline cursor-pointer"
+              >
+                <BookOpen className="w-3 h-3" />
+                Elegir libro
+              </button>
+            </div>
             {progressStats.startedBooks.length === 0 ? (
               <p className="text-xs text-[#6B655E] dark:text-[#A8A095]">
-                Marca un capítulo como leído en la parte superior del lector para ver tu avance por
-                libro.
+                Marca un capítulo con ✓✓ o marca todo un libro como leído desde el navegador de
+                libros.
               </p>
             ) : (
               <div className="divide-y divide-[#E5DFD3]/70 dark:divide-[#2E2924]/70">
@@ -658,6 +861,30 @@ export function PartnerSidebar({
             )}
           </div>
         </div>
+      )}
+
+      {/* TAB 5: COUPLE ALMANAC (CHURCH ATTENDANCE & DATES) */}
+      {activeTab === 'almanac' && (
+        <AlmanacPanel
+          space={space}
+          me={me}
+          entries={almanacEntries}
+          translation={translation}
+          onNavigateToVerse={onNavigateToVerse}
+        />
+      )}
+
+      {/* TAB 6: PRAYER & READING REQUESTS */}
+      {activeTab === 'requests' && (
+        <RequestsPanel
+          space={space}
+          me={me}
+          partner={partner}
+          requests={requests}
+          currentBookId={currentBookId}
+          currentChapter={currentChapter}
+          onNavigateToVerse={onNavigateToVerse}
+        />
       )}
     </aside>
   );

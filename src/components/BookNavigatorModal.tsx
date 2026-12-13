@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, Check, Search, X } from 'lucide-react';
+import { ArrowRight, BookOpen, Check, CheckCheck, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { BIBLE_BOOKS } from '../data/bibleBooks';
 import { searchBibleVerses, type BibleSearchHit } from '../services/bibleApi';
@@ -14,6 +14,7 @@ interface BookNavigatorModalProps {
   partnerProgressMap: Record<number, number[]>;
   partnerName?: string;
   onSelectChapter: (bookId: number, chapter: number, verse?: number) => void;
+  onToggleBookRead: (bookId: number) => Promise<void> | void;
 }
 
 export function BookNavigatorModal({
@@ -26,7 +27,9 @@ export function BookNavigatorModal({
   partnerProgressMap,
   partnerName,
   onSelectChapter,
+  onToggleBookRead,
 }: BookNavigatorModalProps) {
+  const [togglingBook, setTogglingBook] = useState(false);
   const [tab, setTab] = useState<'books' | 'search'>('books');
   const [testament, setTestament] = useState<'ALL' | 'AT' | 'NT'>('ALL');
   const [bookFilter, setBookFilter] = useState('');
@@ -199,7 +202,7 @@ export function BookNavigatorModal({
             </div>
 
             <div className="md:col-span-6 p-5 overflow-y-auto">
-              <div className="flex items-baseline justify-between gap-3 pb-4 border-b border-[#E5DFD3] dark:border-[#2E2924]">
+              <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-[#E5DFD3] dark:border-[#2E2924]">
                 <div>
                   <h3 className="font-display text-2xl font-semibold">{selectedBook.name}</h3>
                   <p className="text-xs text-[#6B655E] dark:text-[#A8A095] mt-0.5">
@@ -212,6 +215,27 @@ export function BookNavigatorModal({
                     ) : null}
                   </p>
                 </div>
+
+                <button
+                  type="button"
+                  disabled={togglingBook}
+                  onClick={() => {
+                    setTogglingBook(true);
+                    Promise.resolve(onToggleBookRead(selectedBook.bookId)).finally(() =>
+                      setTogglingBook(false)
+                    );
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                    myChapters.length >= selectedBook.chapters
+                      ? 'bg-emerald-700 border-emerald-700 text-white hover:bg-emerald-800'
+                      : 'border-[#1E3A8A]/35 bg-[#1E3A8A]/8 text-[#1E3A8A] dark:text-[#93C5FD] dark:border-[#93C5FD]/35 hover:bg-[#1E3A8A]/15'
+                  }`}
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  {myChapters.length >= selectedBook.chapters
+                    ? 'Libro leído (desmarcar)'
+                    : 'Marcar todo el libro'}
+                </button>
               </div>
 
               <div className="mt-4 grid grid-cols-5 sm:grid-cols-6 gap-2">

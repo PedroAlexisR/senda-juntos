@@ -183,6 +183,22 @@
         "isOnline": {
           "type": "boolean"
         },
+        "readingSeconds": {
+          "type": "integer"
+        },
+        "streakDays": {
+          "type": "integer"
+        },
+        "bestStreakDays": {
+          "type": "integer"
+        },
+        "lastReadDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "recentReadDates": {
+          "type": "array"
+        },
         "typingState": {
           "type": "string",
           "enum": ["", "chat", "debate", "note"]
@@ -589,6 +605,205 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ReadingMilestone": {
+      "title": "ReadingMilestone",
+      "description": "Dynamic reading achievement shared with partner upon reaching a notable reading burst, streak, or book.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["chapters", "book", "streak", "time"]
+        },
+        "chaptersCount": {
+          "type": "integer"
+        },
+        "durationLabel": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "bookName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "seenByPartner": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "actorId",
+        "actorName",
+        "kind",
+        "chaptersCount",
+        "durationLabel",
+        "bookName",
+        "message",
+        "seenByPartner",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AlmanacEntry": {
+      "title": "AlmanacEntry",
+      "description": "Shared couple almanac entry for church attendance (Sundays/extra days), sermon notes, special dates, and cited Bible verses.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "dateStr": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["church_sunday", "church_extra", "special_date"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "verses": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "authorId",
+        "authorName",
+        "dateStr",
+        "kind",
+        "title",
+        "notes",
+        "verses",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CoupleRequest": {
+      "title": "CoupleRequest",
+      "description": "Prayer or Bible reading petition between partners with live and deferred relative-time notifications.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["prayer", "reading"]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "refBookId": {
+          "type": "integer"
+        },
+        "refBookName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "refChapter": {
+          "type": "integer"
+        },
+        "refVerse": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "completed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "senderId",
+        "senderName",
+        "kind",
+        "message",
+        "refBookId",
+        "refBookName",
+        "refChapter",
+        "refVerse",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -606,7 +821,7 @@
     },
     "/spaces/{spaceId}/members/{memberId}": {
       "schema": { "$ref": "#/entities/SpaceMember" },
-      "description": "Live reading position, bookmark, and presence for each partner."
+      "description": "Live reading position, bookmark, reading time, streaks, and presence for each partner."
     },
     "/spaces/{spaceId}/members/{memberId}/progress/{bookId}": {
       "schema": { "$ref": "#/entities/BookProgress" },
@@ -631,6 +846,18 @@
     "/spaces/{spaceId}/alerts/{alertId}": {
       "schema": { "$ref": "#/entities/VerseAlert" },
       "description": "Urgent verse alerts for quick navigation."
+    },
+    "/spaces/{spaceId}/milestones/{milestoneId}": {
+      "schema": { "$ref": "#/entities/ReadingMilestone" },
+      "description": "Dynamic reading milestones shared between partners."
+    },
+    "/spaces/{spaceId}/almanac/{entryId}": {
+      "schema": { "$ref": "#/entities/AlmanacEntry" },
+      "description": "Couple almanac for church Sundays, extra church days, special dates, sermon notes, and cited verses."
+    },
+    "/spaces/{spaceId}/requests/{requestId}": {
+      "schema": { "$ref": "#/entities/CoupleRequest" },
+      "description": "Prayer and Bible reading petitions between partners."
     }
   }
 }

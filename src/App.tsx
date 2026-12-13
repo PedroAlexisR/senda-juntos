@@ -38,24 +38,38 @@ import {
   acknowledgeVerseAlert,
   ensureUserProfile,
   markChatAsSeen,
+  markMilestoneSeen,
+  publishReadingMilestone,
+  recordReadingActivity,
+  sendChatMessage,
   sendPresenceHeartbeat,
   toggleChapterRead,
+  toggleEntireBookRead,
+  updateCoupleRequestStatus,
   updateMemberPreferences,
   updateReadingPosition,
   updateTypingState,
 } from './services/coupleStore';
 import type {
+  AlmanacEntry,
   Annotation,
   BibleVerse,
   BookProgress,
   ChatMessage,
+  CoupleRequest,
   Debate,
+  ReadingMilestone,
   Space,
   SpaceMember,
   TranslationCode,
   TypingContext,
   VerseAlert,
 } from './types';
+import {
+  buildDynamicMilestoneMessage,
+  formatBurstDurationEs,
+  toLocalDateStr,
+} from './utils/readingStats';
 import { playGentleChime } from './utils/soundChime';
 
 function formatShortTime(ts?: { toMillis?: () => number; toDate?: () => Date }): string {
@@ -118,6 +132,10 @@ function WorkspaceApp() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [debates, setDebates] = useState<Debate[]>([]);
   const [alerts, setAlerts] = useState<VerseAlert[]>([]);
+  const [milestones, setMilestones] = useState<ReadingMilestone[]>([]);
+  const [almanacEntries, setAlmanacEntries] = useState<AlmanacEntry[]>([]);
+  const [requests, setRequests] = useState<CoupleRequest[]>([]);
+  const [liveSessionSeconds, setLiveSessionSeconds] = useState(0);
 
   // Bible reader local view state
   const [bookId, setBookId] = useState<number>(19);
@@ -134,9 +152,11 @@ function WorkspaceApp() {
   const [selectedDebateId, setSelectedDebateId] = useState<string | null>(null);
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
 
-  // Ephemeral nudge, live toasts & notification read cursor
+  // Ephemeral nudge, live toasts, dismissed notices & notification read cursor
   const [activeNudge, setActiveNudge] = useState<ActiveNudge | null>(null);
   const [toasts, setToasts] = useState<LiveToastItem[]>([]);
+  const [dismissedMilestoneIds, setDismissedMilestoneIds] = useState<string[]>([]);
+  const [dismissedRequestIds, setDismissedRequestIds] = useState<string[]>([]);
   const [lastClearedNotifMs, setLastClearedNotifMs] = useState<number>(() => {
     try {
       return Number(localStorage.getItem('senda_notif_seen') || '0');
@@ -151,12 +171,20 @@ function WorkspaceApp() {
   const seenAnnIdsRef = useRef<Set<string>>(new Set());
   const seenDebateIdsRef = useRef<Set<string>>(new Set());
   const seenAlertIdsRef = useRef<Set<string>>(new Set());
+  const seenMilestoneIdsRef = useRef<Set<string>>(new Set());
+  const seenRequestIdsRef = useRef<Set<string>>(new Set());
+  const liveRequestIdsRef = useRef<Set<string>>(new Set());
   const ackedSentAlertsRef = useRef<Set<string>>(new Set());
 
   const initMsgDoneRef = useRef(false);
   const initAnnDoneRef = useRef(false);
   const initDebateDoneRef = useRef(false);
   const initAlertDoneRef = useRef(false);
+  const initMilestoneDoneRef = useRef(false);
+  const initRequestDoneRef = useRef(false);
+
+  const pendingSecondsRef = useRef(0);
+  const flushingActivityRef = useRef(false);
 
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
@@ -217,11 +245,19 @@ function WorkspaceApp() {
         setActiveSpaceId('');
         setSpace(null);
         setMembers([]);
+        setMilestones([]);
+        setAlmanacEntries([]);
+        setRequests([]);
+        setLiveSessionSeconds(0);
+        pendingSecondsRef.current = 0;
         initializedFromMemberRef.current = false;
         initMsgDoneRef.current = false;
         initAnnDoneRef.current = false;
         initDebateDoneRef.current = false;
         initAlertDoneRef.current = false;
+        initMilestoneDoneRef.current = false;
+        initRequestDoneRef.current = false;
+        liveRequestIdsRef.current.clear();
         return;
       }
       setProfileLoading(true);
@@ -238,6 +274,8 @@ function WorkspaceApp() {
   const uid = user?.uid ?? '';
   const me = useMemo(() => members.find((m) => m.uid === uid) ?? null, [members, uid]);
   const partner = useMemo(() => members.find((m) => m.uid !== uid) ?? null, [members, uid]);
+  const meRef = useRef<SpaceMember | null>(null);
+  meRef.current = me;
 
   // Subscribe to space document
   useEffect(() => {
@@ -578,6 +616,186 @@ function WorkspaceApp() {
     return unsub;
   }, [authReady, uid, activeSpaceId, pushToast, fireBrowserNotification]);
 
+  // Subscribe to reading milestones
+  useEffect(() => {
+    if (!authReady || !uid || !activeSpaceId) return;
+    const path = `spaces/${activeSpaceId}/milestones`;
+    const unsub = onSnapshot(
+      query(collection(db, path), orderBy('createdAt', 'desc'), limit(20)),
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as ReadingMilestone);
+        setMilestones(list);
+
+        if (!initMilestoneDoneRef.current) {
+          list.forEach((m) => seenMilestoneIdsRef.current.add(m.id));
+          initMilestoneDoneRef.current = true;
+          return;
+        }
+
+        for (const mil of list) {
+          if (!seenMilestoneIdsRef.current.has(mil.id)) {
+            seenMilestoneIdsRef.current.add(mil.id);
+            if (mil.actorId !== uid && !mil.seenByPartner) {
+              if (soundEnabledRef.current) playGentleChime('message');
+              fireBrowserNotification(`Hito de ${mil.actorName.split(' ')[0]}`, mil.message);
+            }
+          }
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, path)
+    );
+    return unsub;
+  }, [authReady, uid, activeSpaceId, fireBrowserNotification]);
+
+  // Subscribe to shared almanac
+  useEffect(() => {
+    if (!authReady || !uid || !activeSpaceId) return;
+    const path = `spaces/${activeSpaceId}/almanac`;
+    const unsub = onSnapshot(
+      query(collection(db, path), orderBy('dateStr', 'desc'), limit(150)),
+      (snap) => {
+        setAlmanacEntries(snap.docs.map((d) => d.data() as AlmanacEntry));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, path)
+    );
+    return unsub;
+  }, [authReady, uid, activeSpaceId]);
+
+  // Subscribe to prayer & reading requests (distinguishing live arrival vs already pending on entry)
+  useEffect(() => {
+    if (!authReady || !uid || !activeSpaceId) return;
+    const path = `spaces/${activeSpaceId}/requests`;
+    const unsub = onSnapshot(
+      query(collection(db, path), orderBy('createdAt', 'desc'), limit(40)),
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as CoupleRequest);
+        setRequests(list);
+
+        if (!initRequestDoneRef.current) {
+          list.forEach((r) => seenRequestIdsRef.current.add(r.id));
+          initRequestDoneRef.current = true;
+          return;
+        }
+
+        for (const req of list) {
+          if (!seenRequestIdsRef.current.has(req.id)) {
+            seenRequestIdsRef.current.add(req.id);
+            if (req.senderId !== uid && req.status === 'pending') {
+              liveRequestIdsRef.current.add(req.id);
+              if (soundEnabledRef.current) playGentleChime('alert');
+              fireBrowserNotification(
+                `${req.senderName.split(' ')[0]} te pidió ${req.kind === 'prayer' ? 'oración' : 'una lectura'}`,
+                req.message
+              );
+            }
+          }
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, path)
+    );
+    return unsub;
+  }, [authReady, uid, activeSpaceId, fireBrowserNotification]);
+
+  // Flush reading duration & daily streak activity
+  const flushReadingActivity = useCallback(
+    async (forceMarkToday: boolean) => {
+      const currentMe = meRef.current;
+      if (!activeSpaceId || !uid || !currentMe || flushingActivityRef.current) return;
+      const added = pendingSecondsRef.current;
+      const todayStr = toLocalDateStr();
+      const needsToday = forceMarkToday || currentMe.lastReadDate !== todayStr;
+      if (added < 5 && !needsToday) return;
+
+      flushingActivityRef.current = true;
+      pendingSecondsRef.current = 0;
+      setLiveSessionSeconds(0);
+
+      try {
+        const res = await recordReadingActivity(
+          activeSpaceId,
+          uid,
+          currentMe,
+          added,
+          needsToday
+        );
+
+        const STREAK_MILESTONES = [3, 7, 14, 21, 30, 60, 100];
+        if (STREAK_MILESTONES.includes(res.streakDays)) {
+          const streakKey = `senda_streak_mil_${activeSpaceId}_${uid}`;
+          let alreadyReported = '';
+          try {
+            alreadyReported = localStorage.getItem(streakKey) || '';
+          } catch {
+            alreadyReported = '';
+          }
+          if (alreadyReported !== String(res.streakDays)) {
+            try {
+              localStorage.setItem(streakKey, String(res.streakDays));
+            } catch {
+              // Ignore storage error
+            }
+            const message = buildDynamicMilestoneMessage({
+              actorName: currentMe.displayName,
+              kind: 'streak',
+              chaptersCount: res.streakDays,
+              durationLabel: `${res.streakDays} días`,
+              bookName: '',
+              streakDays: res.streakDays,
+            });
+            void publishReadingMilestone({
+              spaceId: activeSpaceId,
+              actorId: uid,
+              actorName: currentMe.displayName,
+              kind: 'streak',
+              chaptersCount: res.streakDays,
+              durationLabel: `${res.streakDays} días`,
+              bookName: '',
+              message,
+            });
+          }
+        }
+      } catch {
+        pendingSecondsRef.current += added;
+        setLiveSessionSeconds(pendingSecondsRef.current);
+      } finally {
+        flushingActivityRef.current = false;
+      }
+    },
+    [activeSpaceId, uid]
+  );
+
+  // Track time spent actively reading on the Bible view (1s tick)
+  useEffect(() => {
+    if (!authReady || !uid || !activeSpaceId || !me) return;
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      const isDesktop =
+        typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches;
+      const onBibleTab = isDesktop || !mobilePanelRef.current;
+      if (!onBibleTab) return;
+
+      pendingSecondsRef.current += 1;
+      if (pendingSecondsRef.current % 5 === 0) {
+        setLiveSessionSeconds(pendingSecondsRef.current);
+      }
+
+      const todayStr = toLocalDateStr();
+      if (pendingSecondsRef.current >= 30 || meRef.current?.lastReadDate !== todayStr) {
+        void flushReadingActivity(true);
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [authReady, uid, activeSpaceId, me, flushReadingActivity]);
+
+  // Flush pending seconds when switching to mobile companion drawer
+  useEffect(() => {
+    if (mobilePanelOpen && pendingSecondsRef.current >= 5) {
+      void flushReadingActivity(true);
+    }
+  }, [mobilePanelOpen, flushReadingActivity]);
+
   // Presence heartbeat & visibility sync
   useEffect(() => {
     if (!authReady || !uid || !activeSpaceId || !me) return;
@@ -588,6 +806,9 @@ function WorkspaceApp() {
     }, 45_000);
 
     const onVisibility = () => {
+      if (document.visibilityState === 'hidden' && pendingSecondsRef.current >= 5) {
+        void flushReadingActivity(true);
+      }
       void sendPresenceHeartbeat(
         activeSpaceId,
         uid,
@@ -599,7 +820,7 @@ function WorkspaceApp() {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [authReady, uid, activeSpaceId, me]);
+  }, [authReady, uid, activeSpaceId, me, flushReadingActivity]);
 
   // Auto-migrate any deprecated translation code (e.g. PDT / BTX3) to RV1960
   const migratedTranslationRef = useRef(false);
@@ -753,12 +974,112 @@ function WorkspaceApp() {
 
   const handleToggleChapterRead = async () => {
     if (!space || !me) return;
-    await toggleChapterRead(
+    const markedNow = await toggleChapterRead(
       space.id,
       me.uid,
       bookId,
       chapter,
       myBookChapters,
+      totalMyChaptersRead
+    );
+
+    if (markedNow) {
+      void flushReadingActivity(true);
+
+      const burstKey = `senda_burst_${space.id}_${me.uid}`;
+      const nowMs = Date.now();
+      let burst: { windowStartMs: number; chapterKeys: string[] } = {
+        windowStartMs: nowMs,
+        chapterKeys: [],
+      };
+      try {
+        const raw = localStorage.getItem(burstKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as {
+            windowStartMs?: number;
+            chapterKeys?: string[];
+          };
+          if (
+            typeof parsed.windowStartMs === 'number' &&
+            Array.isArray(parsed.chapterKeys) &&
+            nowMs - parsed.windowStartMs < 6 * 60 * 60_000
+          ) {
+            burst = {
+              windowStartMs: parsed.windowStartMs,
+              chapterKeys: parsed.chapterKeys,
+            };
+          }
+        }
+      } catch {
+        // Ignore storage parse error
+      }
+
+      const chapSig = `${bookId}:${chapter}`;
+      if (!burst.chapterKeys.includes(chapSig)) {
+        burst.chapterKeys.push(chapSig);
+      }
+      try {
+        localStorage.setItem(burstKey, JSON.stringify(burst));
+      } catch {
+        // Ignore storage error
+      }
+
+      const book = getBookById(bookId);
+      const newBookChaptersCount = myBookChapters.includes(chapter)
+        ? myBookChapters.length
+        : myBookChapters.length + 1;
+      const durationLabel = formatBurstDurationEs(Math.max(60_000, nowMs - burst.windowStartMs));
+      const count = burst.chapterKeys.length;
+      const CHAPTER_MILESTONES = new Set([3, 5, 10, 15, 20, 25, 30, 40, 50]);
+
+      if (newBookChaptersCount >= book.chapters && book.chapters >= 3) {
+        const message = buildDynamicMilestoneMessage({
+          actorName: me.displayName,
+          kind: 'book',
+          chaptersCount: book.chapters,
+          durationLabel,
+          bookName: book.name,
+        });
+        void publishReadingMilestone({
+          spaceId: space.id,
+          actorId: me.uid,
+          actorName: me.displayName,
+          kind: 'book',
+          chaptersCount: book.chapters,
+          durationLabel,
+          bookName: book.name,
+          message,
+        });
+      } else if (CHAPTER_MILESTONES.has(count) || (count > 50 && count % 10 === 0)) {
+        const message = buildDynamicMilestoneMessage({
+          actorName: me.displayName,
+          kind: 'chapters',
+          chaptersCount: count,
+          durationLabel,
+          bookName: book.name,
+        });
+        void publishReadingMilestone({
+          spaceId: space.id,
+          actorId: me.uid,
+          actorName: me.displayName,
+          kind: 'chapters',
+          chaptersCount: count,
+          durationLabel,
+          bookName: book.name,
+          message,
+        });
+      }
+    }
+  };
+
+  const handleToggleEntireBookRead = async (targetBookId: number) => {
+    if (!space || !me) return;
+    const currentBookChapters = myProgressMap[targetBookId] ?? [];
+    await toggleEntireBookRead(
+      space.id,
+      me.uid,
+      targetBookId,
+      currentBookChapters,
       totalMyChaptersRead
     );
   };
@@ -767,6 +1088,31 @@ function WorkspaceApp() {
     () => alerts.find((a) => !a.acknowledged && a.senderId !== uid) ?? null,
     [alerts, uid]
   );
+
+  const unseenMilestone = useMemo(
+    () =>
+      milestones.find(
+        (m) =>
+          m.actorId !== uid &&
+          !m.seenByPartner &&
+          !dismissedMilestoneIds.includes(m.id)
+      ) ?? null,
+    [milestones, uid, dismissedMilestoneIds]
+  );
+
+  const pendingRequestNotice = useMemo(() => {
+    const req = requests.find(
+      (r) =>
+        r.senderId !== uid &&
+        r.status === 'pending' &&
+        !dismissedRequestIds.includes(r.id)
+    );
+    if (!req) return null;
+    return {
+      request: req,
+      arrivedLive: liveRequestIdsRef.current.has(req.id),
+    };
+  }, [requests, uid, dismissedRequestIds]);
 
   const latestSentAlert = useMemo(() => {
     const mine = alerts.find((a) => a.senderId === uid);
@@ -803,6 +1149,51 @@ function WorkspaceApp() {
             handleNavigate(a.bookId, a.chapter, a.verse);
             if (!a.acknowledged && space) {
               void acknowledgeVerseAlert(space.id, a.id);
+            }
+          },
+        });
+      });
+
+    requests
+      .filter((r) => r.senderId !== uid)
+      .slice(0, 5)
+      .forEach((r) => {
+        const ms = r.createdAt?.toMillis?.() ?? 0;
+        items.push({
+          id: `nf_req_${r.id}`,
+          kind: 'alert',
+          title: `${r.senderName.split(' ')[0]} pidió ${
+            r.kind === 'prayer' ? 'oración' : 'lectura'
+          }`,
+          subtitle: r.message,
+          timeLabel: formatShortTime(r.createdAt),
+          unread: r.status === 'pending' && ms > lastClearedNotifMs,
+          sortMs: ms,
+          onSelect: () => {
+            setSidebarTab('requests');
+            setMobilePanelOpen(true);
+          },
+        });
+      });
+
+    milestones
+      .filter((m) => m.actorId !== uid)
+      .slice(0, 4)
+      .forEach((m) => {
+        const ms = m.createdAt?.toMillis?.() ?? 0;
+        items.push({
+          id: `nf_mil_${m.id}`,
+          kind: 'message',
+          title: `Hito de ${m.actorName.split(' ')[0]}`,
+          subtitle: m.message,
+          timeLabel: formatShortTime(m.createdAt),
+          unread: !m.seenByPartner && ms > lastClearedNotifMs,
+          sortMs: ms,
+          onSelect: () => {
+            setSidebarTab('progress');
+            setMobilePanelOpen(true);
+            if (space && !m.seenByPartner) {
+              void markMilestoneSeen(space.id, m.id);
             }
           },
         });
@@ -878,6 +1269,8 @@ function WorkspaceApp() {
     return items.sort((a, b) => b.sortMs - a.sortMs).slice(0, 20);
   }, [
     alerts,
+    requests,
+    milestones,
     messages,
     annotations,
     debates,
@@ -964,6 +1357,8 @@ function WorkspaceApp() {
     <div className="h-[100dvh] flex flex-col overflow-hidden bg-[#FBF9F5] dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC]">
       <LiveOverlays
         pendingAlert={pendingAlert}
+        unseenMilestone={unseenMilestone}
+        pendingRequestNotice={pendingRequestNotice}
         activeNudge={activeNudge}
         toasts={toasts}
         onJumpToAlert={(alert) => {
@@ -972,6 +1367,47 @@ function WorkspaceApp() {
         }}
         onDismissAlert={(alert) => {
           void acknowledgeVerseAlert(space.id, alert.id);
+        }}
+        onReactWowToMilestone={(milestone) => {
+          setDismissedMilestoneIds((prev) => [...prev, milestone.id]);
+          void markMilestoneSeen(space.id, milestone.id);
+          void sendChatMessage({
+            spaceId: space.id,
+            senderId: me.uid,
+            senderName: me.displayName,
+            type: 'text',
+            text: `😮 ¡Wow ${milestone.actorName.split(' ')[0]}! Qué gran avance en tu lectura, ¿qué fue lo que más te gustó?`,
+          });
+          setSidebarTab('chat');
+          setMobilePanelOpen(true);
+        }}
+        onGoToChatFromMilestone={(milestone) => {
+          setDismissedMilestoneIds((prev) => [...prev, milestone.id]);
+          void markMilestoneSeen(space.id, milestone.id);
+          setSidebarTab('chat');
+          setMobilePanelOpen(true);
+        }}
+        onDismissMilestone={(milestone) => {
+          setDismissedMilestoneIds((prev) => [...prev, milestone.id]);
+          void markMilestoneSeen(space.id, milestone.id);
+        }}
+        onAcceptRequest={(req) => {
+          setDismissedRequestIds((prev) => [...prev, req.id]);
+          void updateCoupleRequestStatus(space.id, req.id, 'accepted');
+          if (req.refBookId > 0) {
+            handleNavigate(req.refBookId, req.refChapter || 1, req.refVerse || 1);
+            setMobilePanelOpen(false);
+          } else {
+            setSidebarTab('requests');
+            setMobilePanelOpen(true);
+          }
+        }}
+        onCompleteRequest={(req) => {
+          setDismissedRequestIds((prev) => [...prev, req.id]);
+          void updateCoupleRequestStatus(space.id, req.id, 'completed');
+        }}
+        onDismissRequestNotice={(reqId) => {
+          setDismissedRequestIds((prev) => [...prev, reqId]);
         }}
         onDismissNudge={() => setActiveNudge(null)}
         onDismissToast={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
@@ -1078,12 +1514,20 @@ function WorkspaceApp() {
             messages={messages}
             annotations={annotations}
             debates={debates}
+            almanacEntries={almanacEntries}
+            requests={requests}
+            milestones={milestones}
             myProgressMap={myProgressMap}
             partnerProgressMap={partnerProgressMap}
             unreadChatCount={unreadChatCount}
+            currentBookId={bookId}
+            currentChapter={chapter}
+            translation={translation}
+            liveSessionSeconds={liveSessionSeconds}
             partnerTyping={partnerTyping}
             onTypingActivity={handleTypingActivity}
             onMarkChatSeen={handleMarkChatSeen}
+            onOpenBookNavigator={() => setNavigatorOpen(true)}
             onNavigateToVerse={(b, c, v) => handleNavigate(b, c, v)}
           />
         </div>
@@ -1125,12 +1569,23 @@ function WorkspaceApp() {
                 messages={messages}
                 annotations={annotations}
                 debates={debates}
+                almanacEntries={almanacEntries}
+                requests={requests}
+                milestones={milestones}
                 myProgressMap={myProgressMap}
                 partnerProgressMap={partnerProgressMap}
                 unreadChatCount={unreadChatCount}
+                currentBookId={bookId}
+                currentChapter={chapter}
+                translation={translation}
+                liveSessionSeconds={liveSessionSeconds}
                 partnerTyping={partnerTyping}
                 onTypingActivity={handleTypingActivity}
                 onMarkChatSeen={handleMarkChatSeen}
+                onOpenBookNavigator={() => {
+                  setMobilePanelOpen(false);
+                  setNavigatorOpen(true);
+                }}
                 onNavigateToVerse={(b, c, v) => {
                   handleNavigate(b, c, v);
                   setMobilePanelOpen(false);
@@ -1151,6 +1606,7 @@ function WorkspaceApp() {
         partnerProgressMap={partnerProgressMap}
         partnerName={partner?.displayName}
         onSelectChapter={(b, c, v) => handleNavigate(b, c, v ?? 1)}
+        onToggleBookRead={(bId) => handleToggleEntireBookRead(bId)}
       />
     </div>
   );
