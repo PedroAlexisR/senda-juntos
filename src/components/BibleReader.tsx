@@ -135,7 +135,7 @@ export function BibleReader({
     : false;
 
   const handleCopyInvite = async () => {
-    const url = `${window.location.origin}/?unirse=${encodeURIComponent(space.inviteCode)}`;
+    const url = `${window.location.origin}${window.location.pathname}?unirse=${encodeURIComponent(space.inviteCode)}`;
     try {
       await navigator.clipboard.writeText(url);
       setCopiedInvite(true);

@@ -3,6 +3,7 @@ import { ArrowRight, BookOpen, HeartHandshake, LogOut, Sparkles } from 'lucide-r
 import { useState } from 'react';
 import { signInWithGoogle, signOutUser } from '../firebase';
 import { createCoupleSpace, joinCoupleSpaceByCode } from '../services/coupleStore';
+import welcomeTableImg from '../assets/images/welcome_scripture_table_1797128887577.jpg';
 
 interface AuthOnboardingProps {
   user: User | null;
@@ -247,7 +248,7 @@ export function AuthOnboarding({ user, initialJoinCode, onSpaceReady }: AuthOnbo
           <div className="w-full rounded-xl overflow-hidden border border-[#E5DFD3] dark:border-[#2E2924] bg-[#F3EFE6] dark:bg-[#1E1B18] relative min-h-[320px]">
             {!imgError ? (
               <img
-                src="/src/assets/images/welcome_scripture_table_1797128887577.jpg"
+                src={welcomeTableImg}
                 alt="Biblia abierta sobre mesa de roble junto a dos tazas de café"
                 referrerPolicy="no-referrer"
                 onError={() => setImgError(true)}
