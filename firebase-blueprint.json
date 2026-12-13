@@ -1,0 +1,593 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile containing PII and active couple space reference.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "activeSpaceId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "photoURL", "email", "activeSpaceId", "createdAt", "updatedAt"]
+    },
+    "Space": {
+      "title": "Space",
+      "description": "Private cooperative Bible reading space for a couple (max 2 members).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partnerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "ownerId", "partnerId", "inviteCode", "createdAt", "updatedAt"]
+    },
+    "SpaceInvite": {
+      "title": "SpaceInvite",
+      "description": "Lookup index mapping a secret invite code to a couple reading space.",
+      "type": "object",
+      "properties": {
+        "inviteCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "spaceId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "spaceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["inviteCode", "spaceId", "spaceName", "ownerId", "createdAt"]
+    },
+    "SpaceMember": {
+      "title": "SpaceMember",
+      "description": "Non-PII live reading state, bookmark, and presence for each partner in a space.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "partner"]
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "accent": {
+          "type": "string",
+          "enum": ["lapis", "terracotta"]
+        },
+        "translation": {
+          "type": "string",
+          "enum": ["RV1960", "PDT", "BTX3"]
+        },
+        "currentBookId": {
+          "type": "integer"
+        },
+        "currentBookName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "currentChapter": {
+          "type": "integer"
+        },
+        "currentVerse": {
+          "type": "integer"
+        },
+        "bookmarkBookId": {
+          "type": "integer"
+        },
+        "bookmarkBookName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "bookmarkChapter": {
+          "type": "integer"
+        },
+        "bookmarkVerse": {
+          "type": "integer"
+        },
+        "chaptersReadCount": {
+          "type": "integer"
+        },
+        "isOnline": {
+          "type": "boolean"
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "photoURL",
+        "role",
+        "inviteCode",
+        "accent",
+        "translation",
+        "currentBookId",
+        "currentBookName",
+        "currentChapter",
+        "currentVerse",
+        "bookmarkBookId",
+        "bookmarkBookName",
+        "bookmarkChapter",
+        "bookmarkVerse",
+        "chaptersReadCount",
+        "isOnline",
+        "lastActiveAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BookProgress": {
+      "title": "BookProgress",
+      "description": "Completed chapters per Bible book for a space member.",
+      "type": "object",
+      "properties": {
+        "bookId": {
+          "type": "integer"
+        },
+        "chapters": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["bookId", "chapters", "updatedAt"]
+    },
+    "Annotation": {
+      "title": "Annotation",
+      "description": "Verse highlight and personal study note shared in real time.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "bookId": {
+          "type": "integer"
+        },
+        "bookName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "chapter": {
+          "type": "integer"
+        },
+        "verse": {
+          "type": "integer"
+        },
+        "verseText": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "highlightColor": {
+          "type": "string",
+          "enum": ["amber", "emerald", "sky", "rose"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "authorId",
+        "authorName",
+        "bookId",
+        "bookName",
+        "chapter",
+        "verse",
+        "verseText",
+        "note",
+        "highlightColor",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time chat message, affectionate emoji nudge, or verse card between partners.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "type": {
+          "type": "string",
+          "enum": ["text", "nudge", "verse_ref"]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "nudgeKind": {
+          "type": "string",
+          "enum": ["", "kiss", "hug", "heart", "pray", "amen"]
+        },
+        "refBookId": {
+          "type": "integer"
+        },
+        "refBookName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "refChapter": {
+          "type": "integer"
+        },
+        "refVerse": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "senderId",
+        "senderName",
+        "type",
+        "text",
+        "nudgeKind",
+        "refBookId",
+        "refBookName",
+        "refChapter",
+        "refVerse",
+        "createdAt"
+      ]
+    },
+    "Debate": {
+      "title": "Debate",
+      "description": "Live discussion thread anchored to a specific Bible verse.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "bookId": {
+          "type": "integer"
+        },
+        "bookName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "chapter": {
+          "type": "integer"
+        },
+        "verse": {
+          "type": "integer"
+        },
+        "verseText": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "resolved"]
+        },
+        "replyCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "creatorId",
+        "creatorName",
+        "bookId",
+        "bookName",
+        "chapter",
+        "verse",
+        "verseText",
+        "topic",
+        "status",
+        "replyCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DebateReply": {
+      "title": "DebateReply",
+      "description": "Reply inside a verse debate thread.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "authorId", "authorName", "text", "createdAt"]
+    },
+    "VerseAlert": {
+      "title": "VerseAlert",
+      "description": "Urgent real-time verse alert sent to notify partner to jump to a specific passage.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "bookId": {
+          "type": "integer"
+        },
+        "bookName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "chapter": {
+          "type": "integer"
+        },
+        "verse": {
+          "type": "integer"
+        },
+        "verseText": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "acknowledged": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "senderId",
+        "senderName",
+        "bookId",
+        "bookName",
+        "chapter",
+        "verse",
+        "verseText",
+        "note",
+        "acknowledged",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account metadata and active space pointer."
+    },
+    "/spaces/{spaceId}": {
+      "schema": { "$ref": "#/entities/Space" },
+      "description": "Couple cooperative reading space."
+    },
+    "/spaceInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/SpaceInvite" },
+      "description": "Invite lookup document for joining a couple reading space."
+    },
+    "/spaces/{spaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/SpaceMember" },
+      "description": "Live reading position, bookmark, and presence for each partner."
+    },
+    "/spaces/{spaceId}/members/{memberId}/progress/{bookId}": {
+      "schema": { "$ref": "#/entities/BookProgress" },
+      "description": "Completed chapters per Bible book for each partner."
+    },
+    "/spaces/{spaceId}/annotations/{annotationId}": {
+      "schema": { "$ref": "#/entities/Annotation" },
+      "description": "Shared verse annotations and highlights."
+    },
+    "/spaces/{spaceId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time couple chat messages, emoji nudges, and verse cards."
+    },
+    "/spaces/{spaceId}/debates/{debateId}": {
+      "schema": { "$ref": "#/entities/Debate" },
+      "description": "Verse-anchored live discussion threads."
+    },
+    "/spaces/{spaceId}/debates/{debateId}/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/DebateReply" },
+      "description": "Replies inside a verse debate thread."
+    },
+    "/spaces/{spaceId}/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/VerseAlert" },
+      "description": "Urgent verse alerts for quick navigation."
+    }
+  }
+}

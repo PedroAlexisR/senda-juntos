@@ -1,0 +1,6 @@
+{
+  "name": "Senda Juntos",
+  "description": "Sistema de lectura bíblica cooperativa en tiempo real para parejas: progreso compartido, marcador personal, anotaciones en versículos, chat con gestos de cariño, debates y avisos instantáneos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

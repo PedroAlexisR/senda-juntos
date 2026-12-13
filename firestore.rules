@@ -1,0 +1,574 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // === Global Primitives ===
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function spaceExists(spaceId) {
+      return exists(/databases/$(database)/documents/spaces/$(spaceId));
+    }
+
+    function isSpaceMember(spaceId) {
+      let space = get(/databases/$(database)/documents/spaces/$(spaceId)).data;
+      return space.ownerId == request.auth.uid || space.partnerId == request.auth.uid;
+    }
+
+    // === Validation Blueprints ===
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'email', 'activeSpaceId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'email', 'activeSpaceId', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.email is string && data.email.size() <= 160
+        && data.activeSpaceId is string && data.activeSpaceId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSpace(data) {
+      return data.keys().hasAll(['id', 'name', 'ownerId', 'partnerId', 'inviteCode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'ownerId', 'partnerId', 'inviteCode', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && isValidId(data.ownerId)
+        && data.partnerId is string && data.partnerId.size() <= 128
+        && isValidInviteCode(data.inviteCode)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSpaceInvite(data) {
+      return data.keys().hasAll(['inviteCode', 'spaceId', 'spaceName', 'ownerId', 'createdAt'])
+        && data.keys().hasOnly(['inviteCode', 'spaceId', 'spaceName', 'ownerId', 'createdAt'])
+        && isValidInviteCode(data.inviteCode)
+        && isValidId(data.spaceId)
+        && data.spaceName is string && data.spaceName.size() >= 1 && data.spaceName.size() <= 80
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSpaceMember(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'photoURL', 'role', 'inviteCode', 'accent', 'translation',
+          'currentBookId', 'currentBookName', 'currentChapter', 'currentVerse',
+          'bookmarkBookId', 'bookmarkBookName', 'bookmarkChapter', 'bookmarkVerse',
+          'chaptersReadCount', 'isOnline', 'lastActiveAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'photoURL', 'role', 'inviteCode', 'accent', 'translation',
+          'currentBookId', 'currentBookName', 'currentChapter', 'currentVerse',
+          'bookmarkBookId', 'bookmarkBookName', 'bookmarkChapter', 'bookmarkVerse',
+          'chaptersReadCount', 'isOnline', 'lastActiveAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.role in ['owner', 'partner']
+        && isValidInviteCode(data.inviteCode)
+        && data.accent in ['lapis', 'terracotta']
+        && data.translation in ['RV1960', 'PDT', 'BTX3']
+        && data.currentBookId is int && data.currentBookId >= 1 && data.currentBookId <= 66
+        && data.currentBookName is string && data.currentBookName.size() >= 1 && data.currentBookName.size() <= 40
+        && data.currentChapter is int && data.currentChapter >= 1 && data.currentChapter <= 150
+        && data.currentVerse is int && data.currentVerse >= 1 && data.currentVerse <= 200
+        && data.bookmarkBookId is int && data.bookmarkBookId >= 1 && data.bookmarkBookId <= 66
+        && data.bookmarkBookName is string && data.bookmarkBookName.size() >= 1 && data.bookmarkBookName.size() <= 40
+        && data.bookmarkChapter is int && data.bookmarkChapter >= 1 && data.bookmarkChapter <= 150
+        && data.bookmarkVerse is int && data.bookmarkVerse >= 1 && data.bookmarkVerse <= 200
+        && data.chaptersReadCount is int && data.chaptersReadCount >= 0 && data.chaptersReadCount <= 1189
+        && data.isOnline is bool
+        && data.lastActiveAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBookProgress(data) {
+      return data.keys().hasAll(['bookId', 'chapters', 'updatedAt'])
+        && data.keys().hasOnly(['bookId', 'chapters', 'updatedAt'])
+        && data.bookId is int && data.bookId >= 1 && data.bookId <= 66
+        && data.chapters is list
+        && data.chapters.size() <= 150
+        && (data.chapters.size() == 0 || data.chapters[0] is int)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnnotation(data) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'authorName', 'bookId', 'bookName', 'chapter', 'verse',
+          'verseText', 'note', 'highlightColor', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'authorId', 'authorName', 'bookId', 'bookName', 'chapter', 'verse',
+          'verseText', 'note', 'highlightColor', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.bookId is int && data.bookId >= 1 && data.bookId <= 66
+        && data.bookName is string && data.bookName.size() >= 1 && data.bookName.size() <= 40
+        && data.chapter is int && data.chapter >= 1 && data.chapter <= 150
+        && data.verse is int && data.verse >= 1 && data.verse <= 200
+        && data.verseText is string && data.verseText.size() <= 1000
+        && data.note is string && data.note.size() <= 1500
+        && data.highlightColor in ['amber', 'emerald', 'sky', 'rose']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll([
+          'id', 'senderId', 'senderName', 'type', 'text', 'nudgeKind',
+          'refBookId', 'refBookName', 'refChapter', 'refVerse', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'senderId', 'senderName', 'type', 'text', 'nudgeKind',
+          'refBookId', 'refBookName', 'refChapter', 'refVerse', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.senderId)
+        && data.senderId == request.auth.uid
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && data.type in ['text', 'nudge', 'verse_ref']
+        && data.text is string && data.text.size() <= 1000
+        && data.nudgeKind in ['', 'kiss', 'hug', 'heart', 'pray', 'amen']
+        && data.refBookId is int && data.refBookId >= 0 && data.refBookId <= 66
+        && data.refBookName is string && data.refBookName.size() <= 40
+        && data.refChapter is int && data.refChapter >= 0 && data.refChapter <= 150
+        && data.refVerse is int && data.refVerse >= 0 && data.refVerse <= 200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDebate(data) {
+      return data.keys().hasAll([
+          'id', 'creatorId', 'creatorName', 'bookId', 'bookName', 'chapter', 'verse',
+          'verseText', 'topic', 'status', 'replyCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'creatorId', 'creatorName', 'bookId', 'bookName', 'chapter', 'verse',
+          'verseText', 'topic', 'status', 'replyCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.creatorId)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80
+        && data.bookId is int && data.bookId >= 1 && data.bookId <= 66
+        && data.bookName is string && data.bookName.size() >= 1 && data.bookName.size() <= 40
+        && data.chapter is int && data.chapter >= 1 && data.chapter <= 150
+        && data.verse is int && data.verse >= 1 && data.verse <= 200
+        && data.verseText is string && data.verseText.size() <= 1000
+        && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 500
+        && data.status in ['open', 'resolved']
+        && data.replyCount is int && data.replyCount >= 0 && data.replyCount <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDebateReply(data) {
+      return data.keys().hasAll(['id', 'authorId', 'authorName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['id', 'authorId', 'authorName', 'text', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.authorId)
+        && data.authorId == request.auth.uid
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVerseAlert(data) {
+      return data.keys().hasAll([
+          'id', 'senderId', 'senderName', 'bookId', 'bookName', 'chapter', 'verse',
+          'verseText', 'note', 'acknowledged', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'senderId', 'senderName', 'bookId', 'bookName', 'chapter', 'verse',
+          'verseText', 'note', 'acknowledged', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.senderId)
+        && data.bookId is int && data.bookId >= 1 && data.bookId <= 66
+        && data.bookName is string && data.bookName.size() >= 1 && data.bookName.size() <= 40
+        && data.chapter is int && data.chapter >= 1 && data.chapter <= 150
+        && data.verse is int && data.verse >= 1 && data.verse <= 200
+        && data.verseText is string && data.verseText.size() <= 1000
+        && data.note is string && data.note.size() <= 300
+        && data.acknowledged is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // === Collection Rules ===
+
+    // Private User Profile (PII strictly restricted to owner)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'email', 'activeSpaceId', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Invite Index (get only by exact code, never list)
+    match /spaceInvites/{inviteCode} {
+      allow get: if isSignedIn() && isValidInviteCode(inviteCode);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidInviteCode(inviteCode)
+        && isValidSpaceInvite(incoming())
+        && incoming().inviteCode == inviteCode
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/spaces/$(incoming().spaceId));
+      allow update, delete: if false;
+    }
+
+    // Couple Reading Space
+    match /spaces/{spaceId} {
+      allow get: if isSignedIn() && isValidId(spaceId)
+        && (existing().ownerId == request.auth.uid || existing().partnerId == request.auth.uid);
+      allow list: if isSignedIn()
+        && (resource.data.ownerId == request.auth.uid || resource.data.partnerId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(spaceId)
+        && isValidSpace(incoming())
+        && incoming().id == spaceId
+        && incoming().ownerId == request.auth.uid
+        && incoming().partnerId == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/spaceInvites/$(incoming().inviteCode))
+        && existsAfter(/databases/$(database)/documents/spaces/$(spaceId)/members/$(request.auth.uid));
+      allow update: if isVerifiedUser()
+        && isValidId(spaceId)
+        && isValidSpace(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().inviteCode == existing().inviteCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Partner joins via secret invite code
+          (
+            existing().partnerId == ''
+            && existing().ownerId != request.auth.uid
+            && incoming().partnerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['partnerId', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/spaces/$(spaceId)/members/$(request.auth.uid)).data.inviteCode == existing().inviteCode
+          )
+          ||
+          // Action: Owner renames space
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+
+      // Space Members (Live reading state, bookmark, presence)
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(memberId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow list: if isSignedIn() && isValidId(spaceId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow create: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(memberId)
+          && memberId == request.auth.uid
+          && isValidSpaceMember(incoming())
+          && incoming().uid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().lastActiveAt == request.time
+          && (
+            (
+              incoming().role == 'owner'
+              && getAfter(/databases/$(database)/documents/spaces/$(spaceId)).data.ownerId == request.auth.uid
+              && getAfter(/databases/$(database)/documents/spaces/$(spaceId)).data.inviteCode == incoming().inviteCode
+            )
+            ||
+            (
+              incoming().role == 'partner'
+              && spaceExists(spaceId)
+              && get(/databases/$(database)/documents/spaces/$(spaceId)).data.inviteCode == incoming().inviteCode
+              && getAfter(/databases/$(database)/documents/spaces/$(spaceId)).data.partnerId == request.auth.uid
+            )
+          );
+        allow update: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(memberId)
+          && memberId == request.auth.uid
+          && isValidSpaceMember(incoming())
+          && incoming().uid == existing().uid
+          && incoming().role == existing().role
+          && incoming().inviteCode == existing().inviteCode
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId)
+          && (
+            // Action: Update live reading position
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'currentBookId', 'currentBookName', 'currentChapter', 'currentVerse',
+              'isOnline', 'lastActiveAt', 'updatedAt'
+            ])
+            ||
+            // Action: Update personal bookmark ("donde me quedé")
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'bookmarkBookId', 'bookmarkBookName', 'bookmarkChapter', 'bookmarkVerse', 'updatedAt'
+            ])
+            ||
+            // Action: Update chapters read counter
+            incoming().diff(existing()).affectedKeys().hasOnly(['chaptersReadCount', 'updatedAt'])
+            ||
+            // Action: Update reading preferences / profile
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'translation', 'accent', 'displayName', 'photoURL', 'updatedAt'
+            ])
+            ||
+            // Action: Presence heartbeat
+            incoming().diff(existing()).affectedKeys().hasOnly(['isOnline', 'lastActiveAt', 'updatedAt'])
+          );
+        allow delete: if false;
+
+        // Per-Book Completed Chapters Progress
+        match /progress/{bookId} {
+          allow get: if isSignedIn() && isValidId(spaceId) && isValidId(memberId) && isValidId(bookId)
+            && spaceExists(spaceId) && isSpaceMember(spaceId);
+          allow list: if isSignedIn() && isValidId(spaceId) && isValidId(memberId)
+            && spaceExists(spaceId) && isSpaceMember(spaceId);
+          allow create: if isVerifiedUser()
+            && isValidId(spaceId)
+            && isValidId(memberId)
+            && isValidId(bookId)
+            && memberId == request.auth.uid
+            && isValidBookProgress(incoming())
+            && incoming().updatedAt == request.time
+            && spaceExists(spaceId)
+            && isSpaceMember(spaceId);
+          allow update: if isVerifiedUser()
+            && isValidId(spaceId)
+            && isValidId(memberId)
+            && isValidId(bookId)
+            && memberId == request.auth.uid
+            && isValidBookProgress(incoming())
+            && incoming().bookId == existing().bookId
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['chapters', 'updatedAt'])
+            && spaceExists(spaceId)
+            && isSpaceMember(spaceId);
+          allow delete: if false;
+        }
+      }
+
+      // Shared Verse Annotations
+      match /annotations/{annotationId} {
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(annotationId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow list: if isSignedIn() && isValidId(spaceId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow create: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(annotationId)
+          && isValidAnnotation(incoming())
+          && incoming().id == annotationId
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
+        allow update: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(annotationId)
+          && isValidAnnotation(incoming())
+          && existing().authorId == request.auth.uid
+          && incoming().id == existing().id
+          && incoming().authorId == existing().authorId
+          && incoming().bookId == existing().bookId
+          && incoming().bookName == existing().bookName
+          && incoming().chapter == existing().chapter
+          && incoming().verse == existing().verse
+          && incoming().verseText == existing().verseText
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['note', 'highlightColor', 'authorName', 'updatedAt'])
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
+        allow delete: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(annotationId)
+          && existing().authorId == request.auth.uid
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
+      }
+
+      // Couple Chat Messages & Affectionate Nudges
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(messageId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow list: if isSignedIn() && isValidId(spaceId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow create: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming())
+          && incoming().id == messageId
+          && incoming().createdAt == request.time
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
+        allow update, delete: if false;
+      }
+
+      // Verse Debates
+      match /debates/{debateId} {
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(debateId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow list: if isSignedIn() && isValidId(spaceId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow create: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(debateId)
+          && isValidDebate(incoming())
+          && incoming().id == debateId
+          && incoming().creatorId == request.auth.uid
+          && incoming().status == 'open'
+          && incoming().replyCount == 0
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
+        allow update: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(debateId)
+          && isValidDebate(incoming())
+          && incoming().id == existing().id
+          && incoming().creatorId == existing().creatorId
+          && incoming().bookId == existing().bookId
+          && incoming().bookName == existing().bookName
+          && incoming().chapter == existing().chapter
+          && incoming().verse == existing().verse
+          && incoming().verseText == existing().verseText
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId)
+          && (
+            // Action: Increment replyCount atomically when posting a reply on an open debate
+            (
+              existing().status == 'open'
+              && incoming().replyCount == existing().replyCount + 1
+              && incoming().diff(existing()).affectedKeys().hasOnly(['replyCount', 'updatedAt'])
+            )
+            ||
+            // Action: Resolve or reopen debate
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+          );
+        allow delete: if false;
+
+        match /replies/{replyId} {
+          allow get: if isSignedIn() && isValidId(spaceId) && isValidId(debateId) && isValidId(replyId)
+            && spaceExists(spaceId) && isSpaceMember(spaceId);
+          allow list: if isSignedIn() && isValidId(spaceId) && isValidId(debateId)
+            && spaceExists(spaceId) && isSpaceMember(spaceId);
+          allow create: if isVerifiedUser()
+            && isValidId(spaceId)
+            && isValidId(debateId)
+            && isValidId(replyId)
+            && isValidDebateReply(incoming())
+            && incoming().id == replyId
+            && incoming().createdAt == request.time
+            && spaceExists(spaceId)
+            && isSpaceMember(spaceId)
+            && get(/databases/$(database)/documents/spaces/$(spaceId)/debates/$(debateId)).data.status == 'open'
+            && getAfter(/databases/$(database)/documents/spaces/$(spaceId)/debates/$(debateId)).data.updatedAt == request.time
+            && getAfter(/databases/$(database)/documents/spaces/$(spaceId)/debates/$(debateId)).data.replyCount ==
+               get(/databases/$(database)/documents/spaces/$(spaceId)/debates/$(debateId)).data.replyCount + 1;
+          allow update, delete: if false;
+        }
+      }
+
+      // Quick Verse Alerts
+      match /alerts/{alertId} {
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(alertId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow list: if isSignedIn() && isValidId(spaceId)
+          && spaceExists(spaceId) && isSpaceMember(spaceId);
+        allow create: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(alertId)
+          && isValidVerseAlert(incoming())
+          && incoming().id == alertId
+          && incoming().senderId == request.auth.uid
+          && incoming().acknowledged == false
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
+        allow update: if isVerifiedUser()
+          && isValidId(spaceId)
+          && isValidId(alertId)
+          && isValidVerseAlert(incoming())
+          && existing().acknowledged == false
+          && incoming().acknowledged == true
+          && incoming().id == existing().id
+          && incoming().senderId == existing().senderId
+          && incoming().bookId == existing().bookId
+          && incoming().bookName == existing().bookName
+          && incoming().chapter == existing().chapter
+          && incoming().verse == existing().verse
+          && incoming().verseText == existing().verseText
+          && incoming().note == existing().note
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledged', 'updatedAt'])
+          && spaceExists(spaceId)
+          && isSpaceMember(spaceId);
+        allow delete: if false;
+      }
+    }
+  }
+}

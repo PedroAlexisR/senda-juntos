@@ -1,0 +1,856 @@
+import {
+  BellRing,
+  Bookmark,
+  BookOpenCheck,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Highlighter,
+  MessageCircle,
+  MessageSquarePlus,
+  Send,
+  Trash2,
+  UserCheck,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { getBookById } from '../data/bibleBooks';
+import {
+  createDebate,
+  deleteAnnotation,
+  saveAnnotation,
+  sendChatMessage,
+  sendVerseAlert,
+  updateBookmark,
+  updateMemberPreferences,
+} from '../services/coupleStore';
+import type {
+  Annotation,
+  BibleVerse,
+  Debate,
+  HighlightColor,
+  Space,
+  SpaceMember,
+  TranslationCode,
+} from '../types';
+
+interface BibleReaderProps {
+  space: Space;
+  me: SpaceMember;
+  partner: SpaceMember | null;
+  bookId: number;
+  chapter: number;
+  focusVerse: number | null;
+  verses: BibleVerse[];
+  loadingVerses: boolean;
+  versesError: string;
+  isChapterRead: boolean;
+  annotations: Annotation[];
+  debates: Debate[];
+  onNavigate: (bookId: number, chapter: number, verse?: number) => void;
+  onVerseFocus: (verse: number) => void;
+  onToggleChapterRead: () => void;
+  onOpenDebateInSidebar: (debateId: string) => void;
+  onOpenChatSidebar: () => void;
+}
+
+type VerseToolMode = 'annotate' | 'debate' | 'alert' | null;
+
+const HIGHLIGHT_CLASSES: Record<HighlightColor, string> = {
+  amber: 'bg-amber-200/45 dark:bg-amber-400/15',
+  emerald: 'bg-emerald-200/40 dark:bg-emerald-400/15',
+  sky: 'bg-sky-200/45 dark:bg-sky-400/15',
+  rose: 'bg-rose-200/45 dark:bg-rose-400/15',
+};
+
+const COLOR_DOTS: Array<{ id: HighlightColor; label: string; swatch: string }> = [
+  { id: 'amber', label: 'Ámbar', swatch: 'bg-amber-400' },
+  { id: 'emerald', label: 'Oliva', swatch: 'bg-emerald-500' },
+  { id: 'sky', label: 'Cielo', swatch: 'bg-sky-500' },
+  { id: 'rose', label: 'Rosa', swatch: 'bg-rose-500' },
+];
+
+export function BibleReader({
+  space,
+  me,
+  partner,
+  bookId,
+  chapter,
+  focusVerse,
+  verses,
+  loadingVerses,
+  versesError,
+  isChapterRead,
+  annotations,
+  debates,
+  onNavigate,
+  onVerseFocus,
+  onToggleChapterRead,
+  onOpenDebateInSidebar,
+  onOpenChatSidebar,
+}: BibleReaderProps) {
+  const book = getBookById(bookId);
+  const [fontScale, setFontScale] = useState<'sm' | 'md' | 'lg'>('md');
+  const [selectedVerse, setSelectedVerse] = useState<number | null>(focusVerse);
+  const [toolMode, setToolMode] = useState<VerseToolMode>(null);
+
+  const [noteDraft, setNoteDraft] = useState('');
+  const [colorDraft, setColorDraft] = useState<HighlightColor>('amber');
+  const [editingAnnId, setEditingAnnId] = useState<string | undefined>(undefined);
+
+  const [debateTopic, setDebateTopic] = useState('');
+  const [alertNote, setAlertNote] = useState('¡Mira este versículo importante!');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [feedbackToast, setFeedbackToast] = useState('');
+  const [copiedInvite, setCopiedInvite] = useState(false);
+
+  const verseRefs = useRef<Record<number, HTMLDivElement | null>>({});
+
+  useEffect(() => {
+    if (focusVerse && verses.length > 0) {
+      setSelectedVerse(focusVerse);
+      const el = verseRefs.current[focusVerse];
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+  }, [focusVerse, bookId, chapter, verses.length]);
+
+  useEffect(() => {
+    if (!feedbackToast) return;
+    const timer = window.setTimeout(() => setFeedbackToast(''), 2800);
+    return () => window.clearTimeout(timer);
+  }, [feedbackToast]);
+
+  const chapterAnnotations = annotations.filter(
+    (a) => a.bookId === bookId && a.chapter === chapter
+  );
+  const chapterDebates = debates.filter((d) => d.bookId === bookId && d.chapter === chapter);
+
+  const partnerIsInThisChapter =
+    partner && partner.currentBookId === bookId && partner.currentChapter === chapter;
+
+  const isPartnerRecentlyActive = partner?.lastActiveAt
+    ? Date.now() - partner.lastActiveAt.toMillis() < 120_000 && partner.isOnline
+    : false;
+
+  const handleCopyInvite = async () => {
+    const url = `${window.location.origin}/?unirse=${encodeURIComponent(space.inviteCode)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedInvite(true);
+      window.setTimeout(() => setCopiedInvite(false), 2400);
+    } catch {
+      setFeedbackToast(`Comparte este código: ${space.inviteCode}`);
+    }
+  };
+
+  const handlePrevChapter = () => {
+    if (chapter > 1) {
+      onNavigate(bookId, chapter - 1, 1);
+    } else if (bookId > 1) {
+      const prevBook = getBookById(bookId - 1);
+      onNavigate(prevBook.bookId, prevBook.chapters, 1);
+    }
+  };
+
+  const handleNextChapter = () => {
+    if (chapter < book.chapters) {
+      onNavigate(bookId, chapter + 1, 1);
+    } else if (bookId < 66) {
+      onNavigate(bookId + 1, 1, 1);
+    }
+  };
+
+  const openAnnotationTool = (v: BibleVerse) => {
+    const existingMine = chapterAnnotations.find(
+      (a) => a.verse === v.verse && a.authorId === me.uid
+    );
+    setEditingAnnId(existingMine?.id);
+    setNoteDraft(existingMine?.note ?? '');
+    setColorDraft(existingMine?.highlightColor ?? 'amber');
+    setToolMode('annotate');
+  };
+
+  const handleSaveAnnotation = async (v: BibleVerse) => {
+    setActionBusy(true);
+    try {
+      await saveAnnotation({
+        spaceId: space.id,
+        authorId: me.uid,
+        authorName: me.displayName,
+        bookId,
+        chapter,
+        verse: v.verse,
+        verseText: v.text,
+        note: noteDraft,
+        highlightColor: colorDraft,
+        existingId: editingAnnId,
+      });
+      setToolMode(null);
+      setFeedbackToast('Anotación guardada para ambos');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleSetBookmark = async (verseNum: number) => {
+    setActionBusy(true);
+    try {
+      await updateBookmark(space.id, me.uid, bookId, chapter, verseNum);
+      setFeedbackToast(`Marcador guardado en ${book.name} ${chapter}:${verseNum}`);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleCreateDebate = async (v: BibleVerse) => {
+    if (!debateTopic.trim()) return;
+    setActionBusy(true);
+    try {
+      const id = await createDebate({
+        spaceId: space.id,
+        creatorId: me.uid,
+        creatorName: me.displayName,
+        bookId,
+        chapter,
+        verse: v.verse,
+        verseText: v.text,
+        topic: debateTopic,
+      });
+      setDebateTopic('');
+      setToolMode(null);
+      setFeedbackToast('Debate abierto sobre el versículo');
+      onOpenDebateInSidebar(id);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleSendAlert = async (v: BibleVerse) => {
+    setActionBusy(true);
+    try {
+      await sendVerseAlert({
+        spaceId: space.id,
+        senderId: me.uid,
+        senderName: me.displayName,
+        bookId,
+        chapter,
+        verse: v.verse,
+        verseText: v.text,
+        note: alertNote,
+      });
+      setToolMode(null);
+      setFeedbackToast('Aviso enviado a tu pareja');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleQuoteInChat = async (v: BibleVerse) => {
+    setActionBusy(true);
+    try {
+      await sendChatMessage({
+        spaceId: space.id,
+        senderId: me.uid,
+        senderName: me.displayName,
+        type: 'verse_ref',
+        text: v.text,
+        refBookId: bookId,
+        refChapter: chapter,
+        refVerse: v.verse,
+      });
+      setFeedbackToast('Versículo compartido en el chat');
+      onOpenChatSidebar();
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const proseSizeClass =
+    fontScale === 'sm'
+      ? 'text-[16px] leading-[1.75]'
+      : fontScale === 'lg'
+        ? 'text-[20px] leading-[1.85]'
+        : 'text-[18px] leading-[1.8]';
+
+  return (
+    <div className="flex-1 min-w-0 flex flex-col">
+      {/* Partner Live Presence & Bookmark Strip */}
+      <div className="border-b border-[#E5DFD3] dark:border-[#2E2924] bg-[#F3EFE6]/60 dark:bg-[#1B1815] px-4 sm:px-8 py-3">
+        <div className="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          {partner ? (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+              <div className="flex items-center gap-2">
+                {partner.photoURL ? (
+                  <img
+                    src={partner.photoURL}
+                    alt={partner.displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-6 h-6 rounded-full object-cover border border-[#E5DFD3] dark:border-[#2E2924]"
+                  />
+                ) : (
+                  <span className="w-6 h-6 rounded-full bg-[#9F1239] text-white text-[11px] font-semibold flex items-center justify-center">
+                    {partner.displayName.slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+                <span className="font-semibold text-[#1C1917] dark:text-[#EAE5DC]">
+                  {partner.displayName}
+                </span>
+                <span aria-hidden="true" className="text-[#6B655E]">
+                  ·
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-[#6B655E] dark:text-[#A8A095]">
+                  {isPartnerRecentlyActive && (
+                    <span
+                      className="w-2 h-2 rounded-full bg-emerald-600"
+                      title="Conectado en tiempo real"
+                    />
+                  )}
+                  {isPartnerRecentlyActive ? 'Leyendo ahora en' : 'Última lectura en'}{' '}
+                  <strong className="font-medium text-[#9F1239] dark:text-[#FDA4AF] tabular-nums">
+                    {partner.currentBookName} {partner.currentChapter}:{partner.currentVerse}
+                  </strong>
+                </span>
+              </div>
+
+              <span className="text-[#6B655E] dark:text-[#A8A095] tabular-nums">
+                Se quedó en{' '}
+                <button
+                  type="button"
+                  onClick={() =>
+                    onNavigate(
+                      partner.bookmarkBookId,
+                      partner.bookmarkChapter,
+                      partner.bookmarkVerse
+                    )
+                  }
+                  className="underline decoration-[#E5DFD3] hover:decoration-[#9F1239] text-[#1C1917] dark:text-[#EAE5DC] cursor-pointer"
+                >
+                  {partner.bookmarkBookName} {partner.bookmarkChapter}:{partner.bookmarkVerse}
+                </button>
+              </span>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <span className="text-[#6B655E] dark:text-[#A8A095]">
+                Esperando a tu pareja · Código de invitación:{' '}
+                <strong className="font-mono text-[#1C1917] dark:text-[#EAE5DC] tracking-wider">
+                  {space.inviteCode}
+                </strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleCopyInvite()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#141210] text-[#1C1917] dark:text-[#EAE5DC] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] transition-colors cursor-pointer"
+              >
+                {copiedInvite ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                {copiedInvite ? 'Enlace copiado' : 'Copiar invitación'}
+              </button>
+            </div>
+          )}
+
+          {partner && (
+            <button
+              type="button"
+              onClick={() =>
+                onNavigate(partner.currentBookId, partner.currentChapter, partner.currentVerse)
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#9F1239]/10 text-[#9F1239] dark:text-[#FDA4AF] hover:bg-[#9F1239]/15 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <UserCheck className="w-3.5 h-3.5" />
+              Ir con {partner.displayName.split(' ')[0]}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Main Reading Sheet */}
+      <div className="flex-1 overflow-y-auto px-4 sm:px-8 lg:px-12 py-8 sm:py-10">
+        <article className="max-w-2xl mx-auto">
+          {/* Chapter Editorial Header */}
+          <header className="pb-6 border-b border-[#E5DFD3] dark:border-[#2E2924]">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="text-xs uppercase tracking-[0.16em] text-[#6B655E] dark:text-[#A8A095]">
+                <span>{book.testament === 'AT' ? 'Antiguo Testamento' : 'Nuevo Testamento'}</span>
+                <span aria-hidden="true" className="mx-2">
+                  ·
+                </span>
+                <span>{book.category}</span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Versión de la Biblia"
+                  value={me.translation}
+                  onChange={(e) =>
+                    void updateMemberPreferences(space.id, me.uid, {
+                      translation: e.target.value as TranslationCode,
+                    })
+                  }
+                  className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] text-[#1C1917] dark:text-[#EAE5DC] cursor-pointer"
+                >
+                  <option value="RV1960">Reina-Valera 1960</option>
+                  <option value="PDT">Palabra de Dios para Todos</option>
+                  <option value="BTX3">Biblia Textual</option>
+                </select>
+
+                <div className="flex items-center border border-[#E5DFD3] dark:border-[#2E2924] rounded-lg overflow-hidden bg-white dark:bg-[#1E1B18]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFontScale((prev) => (prev === 'lg' ? 'md' : 'sm'))
+                    }
+                    className="px-2.5 py-1.5 text-xs font-medium hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] cursor-pointer"
+                    title="Reducir letra"
+                  >
+                    A-
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFontScale((prev) => (prev === 'sm' ? 'md' : 'lg'))
+                    }
+                    className="px-2.5 py-1.5 text-xs font-medium border-l border-[#E5DFD3] dark:border-[#2E2924] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] cursor-pointer"
+                    title="Aumentar letra"
+                  >
+                    A+
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
+              <h1 className="font-display text-4xl sm:text-5xl font-semibold tracking-tight text-balance">
+                {book.name} <span className="tabular-nums font-normal">{chapter}</span>
+              </h1>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onNavigate(me.bookmarkBookId, me.bookmarkChapter, me.bookmarkVerse)
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] transition-colors whitespace-nowrap cursor-pointer"
+                  title="Volver a donde guardaste tu marcador"
+                >
+                  <Bookmark className="w-3.5 h-3.5 text-[#1E3A8A] dark:text-[#93C5FD]" />
+                  Mi marcador ({getBookById(me.bookmarkBookId).shortName} {me.bookmarkChapter}:
+                  {me.bookmarkVerse})
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleChapterRead}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                    isChapterRead
+                      ? 'bg-emerald-700 text-white hover:bg-emerald-800'
+                      : 'bg-[#1E3A8A] text-white hover:bg-[#1E3A8A]/90'
+                  }`}
+                >
+                  <BookOpenCheck className="w-3.5 h-3.5" />
+                  {isChapterRead ? 'Capítulo leído' : 'Marcar leído'}
+                </button>
+              </div>
+            </div>
+
+            {partnerIsInThisChapter && (
+              <p className="mt-3 text-xs text-[#9F1239] dark:text-[#FDA4AF]">
+                {partner.displayName} también está en este capítulo (versículo{' '}
+                <span className="tabular-nums font-semibold">{partner.currentVerse}</span>).
+              </p>
+            )}
+          </header>
+
+          {feedbackToast && (
+            <div
+              role="status"
+              className="mt-4 px-4 py-2.5 rounded-lg bg-[#1C1917] dark:bg-[#EAE5DC] text-white dark:text-[#141210] text-xs font-medium flex items-center justify-between"
+            >
+              <span>{feedbackToast}</span>
+              <Check className="w-3.5 h-3.5" />
+            </div>
+          )}
+
+          {/* Bible Verses */}
+          <div className="mt-8 space-y-2">
+            {loadingVerses ? (
+              <div className="space-y-4 py-6">
+                {[1, 2, 3, 4, 5, 6].map((i) => (
+                  <div
+                    key={i}
+                    className="h-5 rounded bg-[#E5DFD3]/60 dark:bg-[#2E2924]/60 animate-pulse"
+                    style={{ width: `${80 + ((i * 7) % 20)}%` }}
+                  />
+                ))}
+              </div>
+            ) : versesError ? (
+              <div className="p-6 rounded-xl border border-[#9F1239]/30 bg-[#9F1239]/5 text-sm">
+                <p className="text-[#9F1239] dark:text-[#FDA4AF] font-medium">{versesError}</p>
+                <button
+                  type="button"
+                  onClick={() => onNavigate(bookId, chapter, 1)}
+                  className="mt-3 px-4 py-2 text-xs font-medium rounded-lg bg-[#1E3A8A] text-white cursor-pointer"
+                >
+                  Reintentar carga
+                </button>
+              </div>
+            ) : (
+              verses.map((v, idx) => {
+                const verseAnnotations = chapterAnnotations.filter((a) => a.verse === v.verse);
+                const verseDebates = chapterDebates.filter((d) => d.verse === v.verse);
+                const isSelected = selectedVerse === v.verse;
+                const isMyBookmark =
+                  me.bookmarkBookId === bookId &&
+                  me.bookmarkChapter === chapter &&
+                  me.bookmarkVerse === v.verse;
+                const isPartnerReadingHere =
+                  partner &&
+                  partner.currentBookId === bookId &&
+                  partner.currentChapter === chapter &&
+                  partner.currentVerse === v.verse;
+                const isPartnerBookmark =
+                  partner &&
+                  partner.bookmarkBookId === bookId &&
+                  partner.bookmarkChapter === chapter &&
+                  partner.bookmarkVerse === v.verse;
+
+                const primaryHighlight = verseAnnotations[0]?.highlightColor;
+                const highlightBg = primaryHighlight ? HIGHLIGHT_CLASSES[primaryHighlight] : '';
+
+                return (
+                  <div
+                    key={v.verse}
+                    ref={(el) => {
+                      verseRefs.current[v.verse] = el;
+                    }}
+                    className={`rounded-lg px-3 py-2 -mx-3 transition-colors ${
+                      isSelected
+                        ? 'bg-[#F3EFE6] dark:bg-[#24201C] ring-1 ring-[#1E3A8A]/25 dark:ring-[#93C5FD]/25'
+                        : highlightBg || 'hover:bg-[#F3EFE6]/55 dark:hover:bg-[#1E1B18]/60'
+                    }`}
+                  >
+                    <div
+                      onClick={() => {
+                        const next = isSelected ? null : v.verse;
+                        setSelectedVerse(next);
+                        setToolMode(null);
+                        if (next !== null) {
+                          onVerseFocus(v.verse);
+                        }
+                      }}
+                      className="cursor-pointer"
+                    >
+                      <p
+                        className={`font-serif ${proseSizeClass} text-[#1C1917] dark:text-[#EAE5DC] ${
+                          idx === 0
+                            ? 'first-letter:font-display first-letter:text-5xl first-letter:font-semibold first-letter:float-left first-letter:mr-3 first-letter:leading-[0.85] first-letter:mt-1'
+                            : ''
+                        }`}
+                      >
+                        <sup className="font-sans text-[11px] font-semibold tabular-nums text-[#6B655E] dark:text-[#A8A095] mr-1.5 select-none">
+                          {v.verse}
+                        </sup>
+                        {v.text}
+                      </p>
+
+                      {/* Quiet Inline Cooperative Markers */}
+                      {(isMyBookmark || isPartnerReadingHere || isPartnerBookmark) && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium">
+                          {isMyBookmark && (
+                            <span className="text-[#1E3A8A] dark:text-[#93C5FD]">
+                              Tu marcador (te quedaste aquí)
+                            </span>
+                          )}
+                          {isPartnerReadingHere && (
+                            <span className="text-[#9F1239] dark:text-[#FDA4AF]">
+                              {partner.displayName.split(' ')[0]} está leyendo este versículo
+                            </span>
+                          )}
+                          {isPartnerBookmark && (
+                            <span className="text-[#9F1239] dark:text-[#FDA4AF]">
+                              Marcador de {partner.displayName.split(' ')[0]}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Existing Annotations for this verse */}
+                    {verseAnnotations.length > 0 && (
+                      <div className="mt-2.5 space-y-2">
+                        {verseAnnotations.map((ann) => (
+                          <div
+                            key={ann.id}
+                            className="rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white/80 dark:bg-[#141210]/80 px-3.5 py-2.5 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-[#1C1917] dark:text-[#EAE5DC]">
+                                Nota de {ann.authorName}
+                              </span>
+                              {ann.authorId === me.uid && (
+                                <button
+                                  type="button"
+                                  onClick={() => void deleteAnnotation(space.id, ann.id)}
+                                  aria-label="Eliminar anotación"
+                                  className="text-[#6B655E] hover:text-[#9F1239] p-1 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                            {ann.note && (
+                              <p className="mt-1 text-[#1C1917] dark:text-[#EAE5DC] leading-relaxed">
+                                {ann.note}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Open/Resolved Debates linked to this verse */}
+                    {verseDebates.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-3">
+                        {verseDebates.map((deb) => (
+                          <button
+                            key={deb.id}
+                            type="button"
+                            onClick={() => onOpenDebateInSidebar(deb.id)}
+                            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1E3A8A] dark:text-[#93C5FD] hover:underline cursor-pointer"
+                          >
+                            <MessageSquarePlus className="w-3.5 h-3.5" />
+                            Debate ({deb.status === 'open' ? 'abierto' : 'cerrado'} ·{' '}
+                            <span className="tabular-nums">{deb.replyCount}</span> resp.): «
+                            {deb.topic.slice(0, 48)}
+                            {deb.topic.length > 48 ? '...' : ''}»
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Interactive Verse Toolbar when selected */}
+                    {isSelected && (
+                      <div className="mt-3 pt-3 border-t border-[#E5DFD3] dark:border-[#2E2924]">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              toolMode === 'annotate'
+                                ? setToolMode(null)
+                                : openAnnotationTool(v)
+                            }
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                              toolMode === 'annotate'
+                                ? 'bg-[#1E3A8A] text-white'
+                                : 'bg-white dark:bg-[#1E1B18] border border-[#E5DFD3] dark:border-[#2E2924] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F]'
+                            }`}
+                          >
+                            <Highlighter className="w-3.5 h-3.5" />
+                            Subrayar / Anotar
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleSetBookmark(v.verse)}
+                            disabled={actionBusy}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-[#1E1B18] border border-[#E5DFD3] dark:border-[#2E2924] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] transition-colors cursor-pointer"
+                          >
+                            <Bookmark className="w-3.5 h-3.5" />
+                            Aquí me quedé
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setToolMode((m) => (m === 'debate' ? null : 'debate'))
+                            }
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                              toolMode === 'debate'
+                                ? 'bg-[#1E3A8A] text-white'
+                                : 'bg-white dark:bg-[#1E1B18] border border-[#E5DFD3] dark:border-[#2E2924] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F]'
+                            }`}
+                          >
+                            <MessageSquarePlus className="w-3.5 h-3.5" />
+                            Abrir debate
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setToolMode((m) => (m === 'alert' ? null : 'alert'))
+                            }
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                              toolMode === 'alert'
+                                ? 'bg-[#9F1239] text-white'
+                                : 'bg-white dark:bg-[#1E1B18] border border-[#E5DFD3] dark:border-[#2E2924] text-[#9F1239] dark:text-[#FDA4AF] hover:bg-[#9F1239]/10'
+                            }`}
+                          >
+                            <BellRing className="w-3.5 h-3.5" />
+                            Avisar a mi pareja
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleQuoteInChat(v)}
+                            disabled={actionBusy}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-[#1E1B18] border border-[#E5DFD3] dark:border-[#2E2924] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] transition-colors cursor-pointer"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            Citar en chat
+                          </button>
+                        </div>
+
+                        {toolMode === 'annotate' && (
+                          <div className="mt-3 p-3.5 rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-medium text-[#6B655E] dark:text-[#A8A095]">
+                                Color de subrayado
+                              </span>
+                              <div className="flex items-center gap-2">
+                                {COLOR_DOTS.map((c) => (
+                                  <button
+                                    key={c.id}
+                                    type="button"
+                                    onClick={() => setColorDraft(c.id)}
+                                    title={c.label}
+                                    className={`w-6 h-6 rounded-full ${c.swatch} cursor-pointer transition-transform ${
+                                      colorDraft === c.id
+                                        ? 'ring-2 ring-offset-2 ring-[#1C1917] dark:ring-[#EAE5DC] scale-110'
+                                        : 'opacity-70 hover:opacity-100'
+                                    }`}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                            <textarea
+                              rows={2}
+                              maxLength={1500}
+                              value={noteDraft}
+                              onChange={(e) => setNoteDraft(e.target.value)}
+                              placeholder="Escribe una reflexión o nota para compartir con tu pareja (opcional)..."
+                              className="w-full px-3 py-2 text-sm rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/35"
+                            />
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setToolMode(null)}
+                                className="px-3 py-1.5 text-xs rounded-lg text-[#6B655E] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] cursor-pointer"
+                              >
+                                Cancelar
+                              </button>
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={() => void handleSaveAnnotation(v)}
+                                className="px-4 py-1.5 text-xs font-medium rounded-lg bg-[#1E3A8A] text-white hover:bg-[#1E3A8A]/90 cursor-pointer disabled:opacity-60"
+                              >
+                                {actionBusy ? 'Guardando...' : 'Guardar anotación'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {toolMode === 'debate' && (
+                          <div className="mt-3 p-3.5 rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] space-y-3">
+                            <p className="text-xs font-medium text-[#1C1917] dark:text-[#EAE5DC]">
+                              Abrir debate sobre {book.name} {chapter}:{v.verse}
+                            </p>
+                            <input
+                              type="text"
+                              maxLength={500}
+                              value={debateTopic}
+                              onChange={(e) => setDebateTopic(e.target.value)}
+                              placeholder="Ej. ¿Cómo aplicamos esto hoy en nuestra relación?"
+                              className="w-full px-3 py-2 text-sm rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/35"
+                            />
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setToolMode(null)}
+                                className="px-3 py-1.5 text-xs rounded-lg text-[#6B655E] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] cursor-pointer"
+                              >
+                                Cancelar
+                              </button>
+                              <button
+                                type="button"
+                                disabled={actionBusy || !debateTopic.trim()}
+                                onClick={() => void handleCreateDebate(v)}
+                                className="px-4 py-1.5 text-xs font-medium rounded-lg bg-[#1E3A8A] text-white hover:bg-[#1E3A8A]/90 cursor-pointer disabled:opacity-60"
+                              >
+                                Iniciar debate ahora
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {toolMode === 'alert' && (
+                          <div className="mt-3 p-3.5 rounded-lg border border-[#9F1239]/30 bg-white dark:bg-[#1E1B18] space-y-3">
+                            <p className="text-xs font-medium text-[#9F1239] dark:text-[#FDA4AF]">
+                              Enviar aviso rápido a {partner?.displayName || 'tu pareja'} para que
+                              venga a ver este versículo
+                            </p>
+                            <div className="flex gap-2">
+                              <input
+                                type="text"
+                                maxLength={300}
+                                value={alertNote}
+                                onChange={(e) => setAlertNote(e.target.value)}
+                                placeholder="Nota breve (ej. ¡Lee esto ya amor!)"
+                                className="flex-1 px-3 py-2 text-sm rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-[#FBF9F5] dark:bg-[#141210] focus:outline-none focus:ring-2 focus:ring-[#9F1239]/35"
+                              />
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={() => void handleSendAlert(v)}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-[#9F1239] text-white hover:bg-[#9F1239]/90 cursor-pointer disabled:opacity-60"
+                              >
+                                <Send className="w-3.5 h-3.5" />
+                                Avisar ahora
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Chapter Bottom Pagination */}
+          <footer className="mt-12 pt-6 border-t border-[#E5DFD3] dark:border-[#2E2924] flex items-center justify-between gap-4">
+            <button
+              type="button"
+              onClick={handlePrevChapter}
+              disabled={bookId === 1 && chapter === 1}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] disabled:opacity-40 transition-colors cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              Capítulo anterior
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleChapterRead}
+              className="text-xs font-medium text-[#6B655E] dark:text-[#A8A095] hover:text-[#1C1917] dark:hover:text-[#EAE5DC] underline cursor-pointer"
+            >
+              {isChapterRead ? 'Desmarcar como leído' : 'Finalizar y marcar leído'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleNextChapter}
+              disabled={bookId === 66 && chapter === 22}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium rounded-lg border border-[#E5DFD3] dark:border-[#2E2924] bg-white dark:bg-[#1E1B18] hover:bg-[#F3EFE6] dark:hover:bg-[#29241F] disabled:opacity-40 transition-colors cursor-pointer"
+            >
+              Siguiente capítulo
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </footer>
+        </article>
+      </div>
+    </div>
+  );
+}
